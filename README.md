@@ -58,6 +58,12 @@ curl -X POST http://localhost:8080/ingest \
 The dashboard reads `GET /api/logs` from Express. This JSON contract is kept
 stable while Express reads Oracle through `node-oracledb`.
 
+Run the included end-to-end demonstration after the stack is healthy:
+
+```bash
+python3 scripts/demo.py
+```
+
 ## Checks
 
 ```bash
@@ -80,6 +86,7 @@ db/init/01_schema.sh           Oracle initialization
 ingestion-service/             Go HTTP-to-Kafka service
 monitoring/                    Prometheus and Grafana provisioning
 processing-service/            Kafka-to-Oracle analysis service
+scripts/demo.py                Ingestion demonstration
 scripts/verify_oracle.py       Oracle persistence verifier
 tests/integration/             Dockerfile structure test
 docker-compose.yml             Supported local deployment

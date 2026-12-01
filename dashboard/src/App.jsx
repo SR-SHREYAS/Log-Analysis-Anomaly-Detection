@@ -1,330 +1,82 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import axios from 'axios'
-import {
-  Satellite,
-  Activity,
-  Shield,
-  Clock,
-  Search,
-  WifiOff,
-  Sun,
-  Moon,
-} from 'lucide-react'
-import Layout from './components/Layout'
-import LogCard from './components/LogCard'
+import { RefreshCw, Search, WifiOff } from 'lucide-react'
 import DetailPanel from './components/DetailPanel'
+import LogTable from './components/LogTable'
 
 const INITIAL_POLL_INTERVAL = 2000
 const MAX_POLL_INTERVAL = 30000
+const computeBackoffDelay = (retryCount) => retryCount <= 0 ? INITIAL_POLL_INTERVAL : Math.min(INITIAL_POLL_INTERVAL * 2 ** retryCount, MAX_POLL_INTERVAL)
+const isCritical = (level) => ['fatal', 'critical', 'error'].some((value) => (level || '').toLowerCase().includes(value))
 
-const computeBackoffDelay = (retryCount) => {
-  if (retryCount <= 0) return INITIAL_POLL_INTERVAL
-  return Math.min(
-    INITIAL_POLL_INTERVAL * Math.pow(2, retryCount),
-    MAX_POLL_INTERVAL,
-  )
+function Metric({ label, value, emphasis }) {
+  return <div className={`metric ${emphasis ? `metric-${emphasis}` : ''}`}><span>{label}</span><strong>{value}</strong></div>
 }
 
 function App() {
-  const [theme, setTheme] = useState(() => {
-    return localStorage.getItem('theme') || 'dark'
-  })
   const [logs, setLogs] = useState([])
   const [selectedLog, setSelectedLog] = useState(null)
-  const [stats, setStats] = useState({ total: 0, anomalies: 0, critical: 0 })
+  const [query, setQuery] = useState('')
+  const [severity, setSeverity] = useState('all')
+  const [anomalyOnly, setAnomalyOnly] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
   const [isReconnecting, setIsReconnecting] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
-
   const retryCountRef = useRef(0)
   const timerRef = useRef(null)
   const fetchLogsRef = useRef(null)
 
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme)
-    localStorage.setItem('theme', theme)
-  }, [theme])
-
-  const toggleTheme = () => {
-    setTheme((prevTheme) => (prevTheme === 'dark' ? 'light' : 'dark'))
-  }
-
-  const scheduleNextFetch = (delay) => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current)
-    }
-    timerRef.current = setTimeout(() => {
-      if (fetchLogsRef.current) {
-        fetchLogsRef.current()
-      }
-    }, delay)
-  }
+  const scheduleNextFetch = useCallback((delay) => {
+    if (timerRef.current) clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => fetchLogsRef.current?.(), delay)
+  }, [])
 
   const fetchLogs = useCallback(async () => {
     try {
       const response = await axios.get('/api/logs', { params: { size: 50 } })
       const hits = response.data
       setLogs(hits)
-
-      setStats({
-        total: hits.length,
-        anomalies: hits.filter((l) => l.is_anomaly).length,
-        critical: hits.filter((l) => (l.level || '').includes('error')).length,
-      })
-
-      if (retryCountRef.current > 0) {
-        retryCountRef.current = 0
-        setRetryCount(0)
-        setIsReconnecting(false)
-      }
-
+      setSelectedLog((current) => current ? hits.find((log) => log._id === current._id) || current : current)
+      retryCountRef.current = 0
+      setRetryCount(0)
+      setIsReconnecting(false)
+      setIsLoading(false)
       scheduleNextFetch(INITIAL_POLL_INTERVAL)
     } catch (error) {
       console.error('Connection Error:', error)
-      retryCountRef.current += 1
-      const currentRetry = retryCountRef.current
-      setRetryCount(currentRetry)
+      const nextRetry = retryCountRef.current + 1
+      retryCountRef.current = nextRetry
+      setRetryCount(nextRetry)
       setIsReconnecting(true)
-
-      const nextDelay = computeBackoffDelay(currentRetry)
-      scheduleNextFetch(nextDelay)
+      setIsLoading(false)
+      scheduleNextFetch(computeBackoffDelay(nextRetry))
     }
-  }, [])
+  }, [scheduleNextFetch])
 
+  useEffect(() => { fetchLogsRef.current = fetchLogs }, [fetchLogs])
   useEffect(() => {
-    fetchLogsRef.current = fetchLogs
+    // The first poll must start after the callback ref is installed.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchLogs()
+    return () => timerRef.current && clearTimeout(timerRef.current)
   }, [fetchLogs])
 
-  useEffect(() => {
-    fetchLogs() // eslint-disable-line react-hooks/set-state-in-effect
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current)
-      }
-    }
-  }, [fetchLogs])
+  const metrics = useMemo(() => ({ total: logs.length, anomalies: logs.filter((log) => log.is_anomaly).length, critical: logs.filter((log) => isCritical(log.level)).length }), [logs])
+  const visibleLogs = useMemo(() => {
+    const term = query.trim().toLowerCase()
+    return logs.filter((log) => {
+      const matchesQuery = !term || [log.message, log.service, log.level, log.trace_id, log.host].filter(Boolean).some((value) => String(value).toLowerCase().includes(term))
+      return matchesQuery && (severity === 'all' || (log.level || '').toLowerCase().includes(severity)) && (!anomalyOnly || log.is_anomaly)
+    })
+  }, [anomalyOnly, logs, query, severity])
 
-  // --- Sidebar Content ---
-  const SidebarContent = (
-    <>
-      <div
-        style={{
-          marginBottom: 'var(--space-2xl)',
-          color: 'var(--color-accent)',
-        }}
-      >
-        <Satellite size={28} strokeWidth={1.5} />
-      </div>
-
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-        <div
-          title="Live Feed"
-          style={{ color: 'var(--color-white)', cursor: 'pointer' }}
-        >
-          <Activity size={24} />
-        </div>
-        <div
-          title="Security"
-          style={{ color: 'var(--color-slate-600)', cursor: 'pointer' }}
-        >
-          <Shield size={24} />
-        </div>
-        <div
-          title="History"
-          style={{ color: 'var(--color-slate-600)', cursor: 'pointer' }}
-        >
-          <Clock size={24} />
-        </div>
-      </div>
-    </>
-  )
-
-  // --- Header Content ---
-  const HeaderContent = (
-    <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-        <Satellite size={20} className="text-info" />
-        <h1
-          style={{
-            fontSize: '16px',
-            fontWeight: 600,
-            letterSpacing: '0.02em',
-            color: 'var(--color-white)',
-          }}
-        >
-          LOG ANALYSIS <span style={{ color: 'var(--color-slate-600)' }}>//</span>{' '}
-          INCIDENT COMMAND
-        </h1>
-      </div>
-
-      <div
-        style={{
-          marginLeft: 'auto',
-          display: 'flex',
-          gap: '16px',
-          alignItems: 'center',
-        }}
-      >
-        {/* Status Indicators */}
-        <div style={{ display: 'flex', gap: '12px', marginRight: '24px' }}>
-          {isReconnecting && (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'flex-end',
-                lineHeight: '1',
-              }}
-            >
-              <span
-                style={{
-                  fontSize: '10px',
-                  color: 'var(--color-warning)',
-                  textTransform: 'uppercase',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '3px',
-                }}
-              >
-                <WifiOff size={10} /> Reconnecting...
-              </span>
-              <span
-                style={{
-                  fontSize: '12px',
-                  fontWeight: 'bold',
-                  color: 'var(--color-warning)',
-                }}
-                data-testid="reconnecting-status"
-              >
-                Retry in {Math.round(computeBackoffDelay(retryCount) / 1000)}s
-              </span>
-            </div>
-          )}
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'flex-end',
-              lineHeight: '1',
-            }}
-          >
-            <span
-              style={{
-                fontSize: '10px',
-                color: 'var(--color-slate-400)',
-                textTransform: 'uppercase',
-              }}
-            >
-              Anomalies
-            </span>
-            <span
-              style={{
-                fontSize: '14px',
-                fontWeight: 'bold',
-                color:
-                  stats.anomalies > 0
-                    ? 'var(--color-anomaly)'
-                    : 'var(--color-slate-200)',
-              }}
-            >
-              {stats.anomalies}
-            </span>
-          </div>
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'flex-end',
-              lineHeight: '1',
-            }}
-          >
-            <span
-              style={{
-                fontSize: '10px',
-                color: 'var(--color-slate-400)',
-                textTransform: 'uppercase',
-              }}
-            >
-              Critical
-            </span>
-            <span
-              style={{
-                fontSize: '14px',
-                fontWeight: 'bold',
-                color:
-                  stats.critical > 0
-                    ? 'var(--color-danger)'
-                    : 'var(--color-slate-200)',
-              }}
-            >
-              {stats.critical}
-            </span>
-          </div>
-        </div>
-
-        {/* Search Bar Mockup */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            backgroundColor: 'var(--color-slate-900)',
-            border: '1px solid var(--color-slate-700)',
-            borderRadius: '4px',
-            padding: '4px 8px',
-            color: 'var(--color-slate-400)',
-          }}
-        >
-          <Search size={14} style={{ marginRight: '8px' }} />
-          <span style={{ fontSize: '12px' }}>Search logs...</span>
-        </div>
-
-        {/* Theme Toggle Button */}
-        <button
-          onClick={toggleTheme}
-          className="theme-toggle-btn"
-          title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-          aria-label="Toggle theme"
-          data-testid="theme-toggle"
-        >
-          {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-        </button>
-      </div>
-    </>
-  )
-
-  return (
-    <Layout
-      sidebar={SidebarContent}
-      header={HeaderContent}
-      rightPanel={
-        <DetailPanel log={selectedLog} onClose={() => setSelectedLog(null)} />
-      }
-    >
-      {/* Feed Content */}
-      <div className="fade-in">
-        {logs.map((log, index) => (
-          <LogCard
-            key={log._id || index}
-            log={log}
-            isSelected={selectedLog === log}
-            onClick={() => setSelectedLog(log)}
-          />
-        ))}
-        {logs.length === 0 && (
-          <div
-            style={{
-              padding: '40px',
-              textAlign: 'center',
-              color: 'var(--color-slate-600)',
-            }}
-          >
-            {isReconnecting
-              ? 'Connection lost. Reconnecting to the analysis backend...'
-              : 'Waiting for incoming transmission...'}
-          </div>
-        )}
-      </div>
-    </Layout>
-  )
+  return <div className="app-shell">
+    <header className="topbar"><div><p className="eyebrow">Operations workspace</p><h1>Log Analysis</h1></div>{isReconnecting && <span data-testid="reconnecting-status" aria-live="polite">Reconnecting in {Math.round(computeBackoffDelay(retryCount) / 1000)}s</span>}</header>
+    <main className="workspace"><section className="explorer" aria-label="Log explorer">
+      <div className="summary-row"><div className="summary-copy"><h2>Log explorer</h2><p>Metrics reflect the current retrieved window of {metrics.total} logs.</p></div><div className="metrics" aria-label="Current log window summary"><Metric label="Retrieved" value={metrics.total} /><Metric label="Anomalies" value={metrics.anomalies} emphasis="warning" /><Metric label="Errors" value={metrics.critical} emphasis="danger" /></div></div>
+      <div className="toolbar"><label className="search-field"><Search size={16} aria-hidden="true" /><span className="sr-only">Search retrieved logs</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search message, service, trace ID, or host" /></label><label className="select-field"><span>Severity</span><select value={severity} onChange={(event) => setSeverity(event.target.value)}><option value="all">All levels</option><option value="error">Error</option><option value="warn">Warning</option><option value="info">Info</option><option value="success">Success</option></select></label><label className="checkbox-field"><input type="checkbox" checked={anomalyOnly} onChange={(event) => setAnomalyOnly(event.target.checked)} />Anomalies only</label><button className="refresh-button" type="button" onClick={fetchLogs}><RefreshCw size={15} aria-hidden="true" />Refresh</button></div>
+      {isReconnecting && logs.length === 0 ? <div className="state-message error-state"><WifiOff size={18} aria-hidden="true" /><div><strong>Connection unavailable</strong><p>The dashboard will continue retrying automatically.</p></div></div> : isLoading ? <div className="state-message">Loading current log window…</div> : visibleLogs.length === 0 ? <div className="state-message">{logs.length ? 'No logs match the active filters.' : 'No logs have been retrieved yet.'}</div> : <LogTable logs={visibleLogs} selectedId={selectedLog?._id} onSelect={setSelectedLog} />}
+    </section><aside className="detail-pane" aria-label="Incident details"><DetailPanel log={selectedLog} onClose={() => setSelectedLog(null)} /></aside></main>
+  </div>
 }
-
 export default App

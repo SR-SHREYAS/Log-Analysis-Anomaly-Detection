@@ -1,186 +1,22 @@
-import React from 'react'
-import { X, Server, Clock, AlertOctagon, BrainCircuit } from 'lucide-react'
+import { useState } from 'react'
+import { Copy, X } from 'lucide-react'
+import { formatTimestamp } from './logFormat'
 
-const DetailRow = ({ label, value, mono = false }) => (
-  <div style={{ marginBottom: '12px' }}>
-    <div
-      style={{
-        fontSize: '11px',
-        textTransform: 'uppercase',
-        color: 'var(--color-slate-600)',
-        letterSpacing: '0.05em',
-      }}
-    >
-      {label}
-    </div>
-    <div
-      style={{
-        fontSize: '13px',
-        color: 'var(--color-slate-200)',
-        fontFamily: mono ? 'var(--font-mono)' : 'inherit',
-        wordBreak: 'break-all',
-      }}
-    >
-      {value}
-    </div>
-  </div>
-)
-
-const DetailPanel = ({ log, onClose }) => {
-  if (!log) {
-    return (
-      <div
-        style={{
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'var(--color-slate-600)',
-          fontSize: '13px',
-        }}
-      >
-        <div style={{ textAlign: 'center' }}>
-          <Server size={48} style={{ opacity: 0.2, marginBottom: '16px' }} />
-          <p>Select a log to view details</p>
-        </div>
-      </div>
-    )
-  }
-
-  const isAnomaly = log.is_anomaly
-
-  return (
-    <div className="fade-in" style={{ padding: 'var(--space-xl)' }}>
-      {/* Header */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'start',
-          marginBottom: 'var(--space-xl)',
-        }}
-      >
-        <h2
-          style={{
-            fontSize: '18px',
-            fontWeight: 600,
-            color: 'var(--color-white)',
-          }}
-        >
-          Incident Details
-        </h2>
-        <button
-          onClick={onClose}
-          style={{
-            background: 'none',
-            border: 'none',
-            color: 'var(--color-slate-400)',
-            cursor: 'pointer',
-            padding: '4px',
-          }}
-          title="Close"
-        >
-          <X size={18} />
-        </button>
-      </div>
-
-      {/* AI Analysis Section - Prominent if Anomaly */}
-      {isAnomaly && (
-        <div
-          style={{
-            backgroundColor: 'var(--color-ai-bg)',
-            border: '1px solid var(--color-info)',
-            borderRadius: '8px',
-            padding: 'var(--space-md)',
-            marginBottom: 'var(--space-xl)',
-            boxShadow: '0 0 20px rgba(59, 130, 246, 0.1)',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              marginBottom: '8px',
-              color: 'var(--color-info)',
-            }}
-          >
-            <BrainCircuit size={16} />
-            <span
-              style={{
-                fontSize: '12px',
-                fontWeight: 'bold',
-                textTransform: 'uppercase',
-              }}
-            >
-              AI Root Cause Analysis
-            </span>
-          </div>
-
-          <p
-            style={{
-              fontSize: '13px',
-              lineHeight: '1.6',
-              color: 'var(--color-slate-200)',
-            }}
-          >
-            {log.ai_explanation || 'Analyzing system behavior...'}
-          </p>
-        </div>
-      )}
-
-      {/* Log Metadata */}
-      <DetailRow label="Message" value={log.message} />
-      <div
-        style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}
-      >
-        <DetailRow label="Service" value={log.service || 'Unknown'} />
-        <DetailRow label="Level" value={log.level?.toUpperCase()} />
-      </div>
-
-      <DetailRow
-        label="Timestamp"
-        value={new Date(
-          (log.timestamp_log || log.timestamp) * 1000,
-        ).toLocaleString()}
-        mono
-      />
-
-      <DetailRow
-        label="Cluster ID"
-        value={log.cluster_id || 'Unclassified'}
-        mono
-      />
-
-      {/* Raw JSON View */}
-      <div style={{ marginTop: 'var(--space-2xl)' }}>
-        <div
-          style={{
-            fontSize: '11px',
-            textTransform: 'uppercase',
-            color: 'var(--color-slate-600)',
-            marginBottom: '8px',
-          }}
-        >
-          Raw JSON Payload
-        </div>
-        <pre
-          style={{
-            backgroundColor: 'var(--color-slate-950)',
-            padding: 'var(--space-md)',
-            borderRadius: '4px',
-            fontSize: '11px',
-            fontFamily: 'var(--font-mono)',
-            color: 'var(--color-slate-400)',
-            overflowX: 'auto',
-            border: '1px solid var(--color-slate-800)',
-          }}
-        >
-          {JSON.stringify(log, null, 2)}
-        </pre>
-      </div>
-    </div>
-  )
+const Inline = ({ text }) => String(text).split(/(\*\*[^*]+\*\*)/g).map((part, index) => part.startsWith('**') && part.endsWith('**') ? <strong key={index}>{part.slice(2, -2)}</strong> : <span key={index}>{part}</span>)
+function Assessment({ text }) {
+  const lines = String(text || '').split('\n').filter(Boolean)
+  return <div className="assessment-content">{lines.map((line, index) => { const clean = line.replace(/^#{1,6}\s*/, ''); const bullet = clean.match(/^[-*]\s+(.+)/); const numbered = clean.match(/^\d+[.)]\s+(.+)/); return bullet ? <ul key={index}><li><Inline text={bullet[1]} /></li></ul> : numbered ? <ol key={index}><li><Inline text={numbered[1]} /></li></ol> : <p key={index}><Inline text={clean} /></p> })}</div>
 }
+function Row({ label, value, wide, mono }) { return <div className={`detail-row ${wide ? 'detail-row-wide' : ''}`}><span className="detail-label">{label}</span><div className={`detail-value ${mono ? 'is-mono' : ''}`}>{value || '—'}</div></div> }
 
-export default DetailPanel
+export default function DetailPanel({ log, onClose }) {
+  const [copied, setCopied] = useState(false)
+  if (!log) return <div className="detail-empty">Select a log to review the incident context and AI assessment.</div>
+  const raw = JSON.stringify(log, null, 2)
+  const copyRaw = async () => { try { await navigator.clipboard?.writeText(raw); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { setCopied(false) } }
+  return <div className="detail-panel"><div className="detail-header"><div><h2>Incident detail</h2><p>Selected event from the current log window</p></div><button className="close-button" type="button" onClick={onClose} aria-label="Close incident details"><X size={17} /></button></div>
+    {log.is_anomaly && <section className="assessment"><h3>AI assessment</h3><p className="assessment-note">Informational analysis only. Suggested remediation is not automatically executed.</p><Assessment text={log.ai_explanation || 'No AI assessment is available for this event.'} /></section>}
+    <section className="metadata"><h3>Event details</h3><div className="metadata-grid"><Row label="Message" value={log.message} wide /><Row label="Service" value={log.service} /><Row label="Severity" value={log.level?.toUpperCase()} /><Row label="Timestamp" value={formatTimestamp(log.timestamp_log || log.timestamp)} wide mono /><Row label="Anomaly status" value={log.is_anomaly ? 'Flagged for review' : 'Not flagged'} /><Row label="Cluster ID" value={log.cluster_id === null ? 'Unclassified' : log.cluster_id} mono /><Row label="Trace ID" value={log.trace_id} wide mono /><Row label="Host" value={log.host} wide mono /></div></section>
+    <details className="raw-json"><summary>Raw JSON payload</summary><div className="raw-json-actions"><button className="copy-button" type="button" onClick={copyRaw}><Copy size={14} />{copied ? 'Copied' : 'Copy JSON'}</button></div><pre>{raw}</pre></details>
+  </div>
+}

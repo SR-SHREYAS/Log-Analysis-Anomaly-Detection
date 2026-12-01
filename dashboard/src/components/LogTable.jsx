@@ -1,0 +1,5 @@
+import { formatTimestamp, severityClass } from './logFormat'
+
+export default function LogTable({ logs, selectedId, onSelect }) {
+  return <div className="table-wrap"><table className="log-table"><thead><tr><th>Timestamp</th><th>Severity</th><th>Service</th><th>Message</th><th>Anomaly</th></tr></thead><tbody>{logs.map((log, index) => <tr key={log._id || index} data-testid="log-row" role="button" tabIndex="0" aria-selected={log._id === selectedId} onClick={() => onSelect(log)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(log) } }}><td className="timestamp-cell">{formatTimestamp(log.timestamp_log || log.timestamp)}</td><td className="severity-cell"><span className={`level ${severityClass(log.level)}`}>{log.level || 'unknown'}</span></td><td className="service-cell">{log.service || 'unknown'}</td><td className="message-cell" title={log.message}>{log.message || 'No message'}</td><td className="anomaly-cell">{log.is_anomaly ? <span className="anomaly-flag">Flagged</span> : '—'}</td></tr>)}</tbody></table></div>
+}

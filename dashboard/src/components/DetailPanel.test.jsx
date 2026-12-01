@@ -6,7 +6,7 @@ import DetailPanel from './DetailPanel.jsx'
 describe('DetailPanel', () => {
   it('shows empty state when no log is selected', () => {
     render(<DetailPanel log={null} onClose={() => {}} />)
-    expect(screen.getByText('Select a log to view details')).toBeInTheDocument()
+    expect(screen.getByText(/Select a log to review/)).toBeInTheDocument()
   })
 
   it('renders log message when selected', () => {
@@ -31,7 +31,7 @@ describe('DetailPanel', () => {
       ai_explanation: 'Database pool exhausted. Fix: restart.',
     }
     render(<DetailPanel log={log} onClose={() => {}} />)
-    expect(screen.getByText('AI Root Cause Analysis')).toBeInTheDocument()
+    expect(screen.getByText('AI assessment')).toBeInTheDocument()
     expect(
       screen.getByText('Database pool exhausted. Fix: restart.'),
     ).toBeInTheDocument()

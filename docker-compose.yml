@@ -105,6 +105,8 @@ services:
       OLLAMA_MODEL: llama3.2:1b
       OLLAMA_REQUEST_TIMEOUT: 30
       MODEL_PATH: /app/data/isolation_forest.joblib
+    volumes:
+      - processing_model_data:/app/data
     depends_on:
       kafka:
         condition: service_healthy
@@ -149,4 +151,5 @@ volumes:
   oracle_data:
   grafana_data:
   ollama_data:
+  processing_model_data:
 
