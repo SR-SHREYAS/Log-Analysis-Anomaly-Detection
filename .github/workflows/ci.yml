@@ -1,4 +1,4 @@
-name: Sentinel AI — CI
+name: Log Analysis & Anomaly Detection System — CI
 
 on:
   push:
@@ -16,9 +16,6 @@ env:
   NODE_VERSION: "22"
 
 jobs:
-  # -----------------------------------------------------------------
-  # Lint: Go
-  # -----------------------------------------------------------------
   lint-go:
     name: Lint Go
     runs-on: ubuntu-latest
@@ -38,9 +35,6 @@ jobs:
             exit 1
           fi
 
-  # -----------------------------------------------------------------
-  # Lint: Python
-  # -----------------------------------------------------------------
   lint-py:
     name: Lint Python
     runs-on: ubuntu-latest
@@ -56,9 +50,6 @@ jobs:
         working-directory: processing-service
         run: ruff check .
 
-  # -----------------------------------------------------------------
-  # Lint: Dashboard
-  # -----------------------------------------------------------------
   lint-js:
     name: Lint Dashboard
     runs-on: ubuntu-latest
@@ -75,9 +66,6 @@ jobs:
       - run: npm ci
       - run: npm run lint
 
-  # -----------------------------------------------------------------
-  # Go — Ingestion Service
-  # -----------------------------------------------------------------
   test-go:
     name: Test Ingestion Service (Go)
     needs: lint-go
@@ -105,9 +93,6 @@ jobs:
           name: go-coverage
           path: ingestion-service/coverage.out
 
-  # -----------------------------------------------------------------
-  # Python — Processing Service
-  # -----------------------------------------------------------------
   test-python:
     name: Test Processing Service (Python)
     needs: lint-py
@@ -132,9 +117,6 @@ jobs:
       - name: Run tests with coverage
         run: pytest test_processor.py -v --tb=short --cov=processor --cov-report=term
 
-  # -----------------------------------------------------------------
-  # Node.js — Dashboard
-  # -----------------------------------------------------------------
   test-node:
     name: Test Dashboard (Node.js)
     needs: lint-js
@@ -158,11 +140,8 @@ jobs:
       - name: Run tests
         run: npm test
 
-  # -----------------------------------------------------------------
-  # Integration — K8s Manifests & Dockerfile Validation
-  # -----------------------------------------------------------------
-  validate-manifests:
-    name: Validate K8s Manifests & Dockerfiles
+  validate-images:
+    name: Validate Dockerfiles
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -172,22 +151,12 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Install test dependencies
-        run: pip install pytest pyyaml
+      - name: Install test dependency
+        run: pip install pytest
 
-      - name: Run manifest validation
-        run: pytest tests/integration/ -v --tb=short
+      - name: Validate Dockerfiles
+        run: pytest tests/integration/test_docker_build.py -v --tb=short
 
-      - name: Validate with kubectl (dry-run)
-        run: |
-          curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
-          chmod +x kubectl
-          sudo mv kubectl /usr/local/bin/
-          kubectl apply -k k8s/ --dry-run=client 2>&1 || echo "::warning::kubectl dry-run failed (expected without cluster)"
-
-  # -----------------------------------------------------------------
-  # Docker — Build Images (no push)
-  # -----------------------------------------------------------------
   build-images:
     name: Build Docker Images
     runs-on: ubuntu-latest
@@ -209,6 +178,6 @@ jobs:
         with:
           context: ${{ matrix.service.context }}
           push: false
-          tags: sentinel/${{ matrix.service.name }}:ci-${{ github.sha }}
+          tags: log-analysis-anomaly-detection/${{ matrix.service.name }}:ci-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

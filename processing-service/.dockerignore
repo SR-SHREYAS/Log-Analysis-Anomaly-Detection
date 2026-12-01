@@ -1,6 +1,13 @@
 .git
 __pycache__/
 *.pyc
+.env
+.env.*
+*.pem
+*.key
+id_rsa
+id_ed25519
+secrets/
 .pytest_cache/
 venv/
 .venv/

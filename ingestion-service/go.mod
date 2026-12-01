@@ -1,4 +1,4 @@
-module ingestion-service
+module github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service
 
 go 1.25.6
 

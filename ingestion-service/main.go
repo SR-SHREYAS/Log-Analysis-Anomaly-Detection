@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
@@ -32,6 +34,16 @@ type LogEntry struct {
 const defaultMaxBodySize = 1 << 20 // 1 MB
 const kafkaHealthCheckTimeout = 3 * time.Second
 
+// These limits match the Oracle VARCHAR2 columns that persist the log metadata.
+// Enforcing them before publishing prevents a permanent Kafka replay loop when a
+// valid JSON request cannot fit into the persistence schema.
+const (
+	maxServiceLength = 255
+	maxLevelLength   = 64
+	maxTraceIDLength = 512
+	maxHostLength    = 255
+)
+
 func getMaxBodySize() int64 {
 	if s := os.Getenv("MAX_BODY_SIZE"); s != "" {
 		if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 0 {
@@ -39,6 +51,26 @@ func getMaxBodySize() int64 {
 		}
 	}
 	return defaultMaxBodySize
+}
+
+func validatePersistenceFieldLengths(entry LogEntry) (string, int) {
+	fields := []struct {
+		name  string
+		value string
+		max   int
+	}{
+		{"service", entry.Service, maxServiceLength},
+		{"level", entry.Level, maxLevelLength},
+		{"trace_id", entry.TraceID, maxTraceIDLength},
+		{"host", entry.Host, maxHostLength},
+	}
+
+	for _, field := range fields {
+		if utf8.RuneCountInString(field.value) > field.max {
+			return field.name, field.max
+		}
+	}
+	return "", 0
 }
 
 var (
@@ -353,9 +385,28 @@ func (s *Server) handleIngest(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "level is required"})
 		return
 	}
+	if field, limit := validatePersistenceFieldLengths(entry); field != "" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": fmt.Sprintf("%s exceeds maximum length of %d characters", field, limit),
+		})
+		return
+	}
 
 	if entry.Timestamp == 0 {
 		entry.Timestamp = time.Now().Unix()
+	}
+
+	if s.writer == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "kafka unavailable"})
+		return
+	}
+	writerCtx, cancel := context.WithTimeout(c.Request.Context(), kafkaHealthCheckTimeout)
+	err := s.writer.Ping(writerCtx)
+	cancel()
+	if err != nil {
+		log.Printf("rejecting ingestion while Kafka is unavailable: %v", err)
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "kafka unavailable"})
+		return
 	}
 
 	val, err := json.Marshal(entry)

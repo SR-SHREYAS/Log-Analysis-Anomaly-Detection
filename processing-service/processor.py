@@ -8,9 +8,9 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import ollama
+import oracledb
 from drain3 import TemplateMiner
 from drain3.template_miner_config import TemplateMinerConfig
-from elasticsearch import Elasticsearch
 from joblib import dump, load
 from kafka import KafkaConsumer
 from prometheus_client import Counter, Histogram, start_http_server
@@ -34,6 +34,10 @@ KAFKA_RECONNECT_MAX_DELAY_SEC = 60
 KAFKA_RETRY_BACKOFF_MS = 1000
 KAFKA_RECONNECT_BACKOFF_MS = 1000
 KAFKA_RECONNECT_BACKOFF_MAX_MS = 60000
+DB_WRITE_MAX_RETRIES = 3
+DB_WRITE_RETRY_DELAY_SEC = 1
+
+_database_ready = threading.Event()
 
 # Ollama LLM client — host, model, and request timeout are all configurable
 # for K8s / Docker networking and for swapping models without a code change.
@@ -65,10 +69,13 @@ class _HealthHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/healthz":
-            self.send_response(200)
+            database_ready = _database_ready.is_set()
+            self.send_response(200 if database_ready else 503)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b'{"status": "ok"}')
+            self.wfile.write(
+                b'{"status": "ok"}' if database_ready else b'{"status": "unready"}'
+            )
         else:
             self.send_response(404)
             self.end_headers()
@@ -89,7 +96,9 @@ def start_health_server(port: int = 8002) -> None:
 LOGS_PROCESSED = Counter('logs_processed_total', 'Total logs consumed from Kafka')
 ANOMALIES_DETECTED = Counter('anomalies_detected_total', 'Total anomalies identified by AI')
 PROCESSING_TIME = Histogram('processing_duration_seconds', 'Time taken to analyze a log batch')
-ES_WRITE_ERRORS = Counter('es_write_errors_total', 'Total Elasticsearch write failures')
+DATABASE_WRITE_ERRORS = Counter(
+    'database_write_errors_total', 'Total Oracle database write failures'
+)
 
 
 # ---------------------------------------------------------------------------
@@ -172,6 +181,152 @@ def run_ai_analysis(log_text, log_data, last_failure_time):
 
 
 # ---------------------------------------------------------------------------
+# Oracle persistence helpers
+# ---------------------------------------------------------------------------
+
+INSERT_LOG_SQL = """
+    INSERT INTO logs (
+        kafka_topic, kafka_partition, kafka_offset, message, service, "level",
+        trace_id, host, timestamp_log, is_anomaly, ai_explanation, cluster_id,
+        timestamp_processed
+    ) VALUES (
+        :kafka_topic, :kafka_partition, :kafka_offset, :message, :service, :level_value,
+        :trace_id, :host, :timestamp_log, :is_anomaly, :ai_explanation, :cluster_id,
+        :timestamp_processed
+    )
+"""
+
+
+class DatabaseWriteError(RuntimeError):
+    """Raised when a Kafka record was not safely committed to Oracle."""
+
+
+def _positive_int_env(name, default):
+    try:
+        return max(1, int(os.getenv(name, str(default))))
+    except ValueError:
+        logger.warning("Invalid %s=%r; using %s", name, os.getenv(name), default)
+        return default
+
+
+def create_database_pool():
+    """Create the one homogeneous Thin-mode pool used by this process."""
+    user = os.getenv("ORACLE_USER", "sentinel_app")
+    password = os.getenv("ORACLE_APP_PASSWORD")
+    connect_string = os.getenv("ORACLE_CONNECT_STRING", "localhost:1521/FREEPDB1")
+    if not password:
+        raise RuntimeError("ORACLE_APP_PASSWORD must be configured")
+    return oracledb.create_pool(
+        user=user,
+        password=password,
+        dsn=connect_string,
+        min=_positive_int_env("ORACLE_POOL_MIN", 1),
+        max=_positive_int_env("ORACLE_POOL_MAX", 4),
+        increment=1,
+        timeout=60,
+        wait_timeout=10000,
+        ping_interval=60,
+        stmtcachesize=20,
+    )
+
+
+def ensure_database_ready(pool):
+    """Require the application schema, not merely an open Oracle listener."""
+    connection = pool.acquire()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1 FROM logs WHERE 1 = 0")
+    finally:
+        connection.close()
+
+
+def _oracle_error_code(exc):
+    error = exc.args[0] if getattr(exc, "args", None) else None
+    return getattr(error, "code", None)
+
+
+def is_duplicate_kafka_coordinate(exc):
+    """Only the replay-protection unique violation is an idempotent success."""
+    return (
+        isinstance(exc, oracledb.IntegrityError)
+        and _oracle_error_code(exc) == 1
+        and "LOGS_KAFKA_COORDINATE_UK" in str(exc).upper()
+    )
+
+
+def optional_text(value):
+    """Oracle stores empty strings as NULL; normalize deliberately at the boundary."""
+    if value is None or value == "":
+        return None
+    return str(value)
+
+
+def build_log_bindings(
+    message, log_data, template_cluster_id, is_anomaly, ai_summary, kafka_message
+):
+    return {
+        "kafka_topic": kafka_message.topic,
+        "kafka_partition": kafka_message.partition,
+        "kafka_offset": kafka_message.offset,
+        "message": optional_text(message),
+        "service": optional_text(log_data.get("service", "unknown")),
+        "level_value": optional_text(log_data.get("level", "unknown")),
+        "trace_id": optional_text(log_data.get("trace_id", "")),
+        "host": optional_text(log_data.get("host", "")),
+        "timestamp_log": log_data.get("timestamp", 0),
+        "is_anomaly": "Y" if is_anomaly else "N",
+        "ai_explanation": optional_text(ai_summary),
+        "cluster_id": template_cluster_id,
+        "timestamp_processed": time.time(),
+    }
+
+
+def persist_log(pool, bindings):
+    """Insert once, retry transient errors, and make only replay duplicates successful."""
+    for attempt in range(1, DB_WRITE_MAX_RETRIES + 1):
+        connection = None
+        try:
+            connection = pool.acquire()
+            with connection.cursor() as cursor:
+                cursor.setinputsizes(
+                    message=oracledb.DB_TYPE_CLOB,
+                    ai_explanation=oracledb.DB_TYPE_CLOB,
+                )
+                cursor.execute(INSERT_LOG_SQL, bindings)
+            connection.commit()
+            return True
+        except Exception as exc:
+            if is_duplicate_kafka_coordinate(exc):
+                logger.info(
+                    "Kafka record %s/%s/%s already persisted; acknowledging replay",
+                    bindings["kafka_topic"], bindings["kafka_partition"], bindings["kafka_offset"],
+                )
+                return True
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except Exception:
+                    logger.exception("Oracle rollback failed")
+            if attempt == DB_WRITE_MAX_RETRIES:
+                DATABASE_WRITE_ERRORS.inc()
+                raise DatabaseWriteError("Oracle write failed after bounded retries") from exc
+            logger.warning(
+                "Oracle write attempt %s/%s failed: %s",
+                attempt,
+                DB_WRITE_MAX_RETRIES,
+                exc,
+            )
+            time.sleep(DB_WRITE_RETRY_DELAY_SEC * attempt)
+        finally:
+            if connection is not None:
+                try:
+                    connection.close()
+                except Exception:
+                    logger.exception("Oracle connection close failed")
+    return False
+
+
+# ---------------------------------------------------------------------------
 # Main loop
 # ---------------------------------------------------------------------------
 
@@ -181,11 +336,12 @@ def main():
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     template_miner = TemplateMiner(config=TemplateMinerConfig())
-    es_url = os.getenv("ES_URL", "http://localhost:9200")
     kafka_broker = os.getenv("KAFKA_BROKER", "localhost:9092")
-    es = Elasticsearch([es_url])
+    pool = create_database_pool()
+    ensure_database_ready(pool)
+    _database_ready.set()
 
-    logger.info("AI-Powered SRE Agent is ONLINE.")
+    logger.info("Log Analysis & Anomaly Detection processor is online.")
 
     start_http_server(8001)
     logger.info("Metrics Server running on port 8001")
@@ -220,6 +376,11 @@ def main():
         while not stop_event.is_set():
             consumer = None
             try:
+                # Recheck the schema before each consumer session. A prior
+                # database failure clears readiness and must recover before
+                # any Kafka offsets can advance again.
+                ensure_database_ready(pool)
+                _database_ready.set()
                 consumer = KafkaConsumer(
                     'raw-logs',
                     bootstrap_servers=[kafka_broker],
@@ -229,6 +390,7 @@ def main():
                     retry_backoff_ms=KAFKA_RETRY_BACKOFF_MS,
                     reconnect_backoff_ms=KAFKA_RECONNECT_BACKOFF_MS,
                     reconnect_backoff_max_ms=KAFKA_RECONNECT_BACKOFF_MAX_MS,
+                    enable_auto_commit=False,
                 )
                 reconnect_delay = KAFKA_RECONNECT_INITIAL_DELAY_SEC
                 logger.info("Connected to Kafka broker %s", kafka_broker)
@@ -296,28 +458,23 @@ def main():
                             log_text, log_data, last_ollama_failure
                         )
 
-                    # --- Persist to Elasticsearch ---
-                    document = {
-                        "message": log_text,
-                        "service": log_data.get("service", "unknown"),
-                        "level": log_data.get("level", "unknown"),
-                        "trace_id": log_data.get("trace_id", ""),
-                        "host": log_data.get("host", ""),
-                        "timestamp_log": log_data.get("timestamp", 0),
-                        "is_anomaly": is_anomaly,
-                        "ai_explanation": ai_summary,
-                        "cluster_id": cluster_id,
-                        "timestamp_processed": time.time(),
-                    }
-                    try:
-                        es.index(index="logs-index", document=document)
-                    except Exception as e:
-                        ES_WRITE_ERRORS.inc()
-                        logger.exception("ES write failed: %s", e)
+                    # --- Persist to Oracle, then and only then acknowledge Kafka ---
+                    bindings = build_log_bindings(
+                        log_text, log_data, cluster_id, is_anomaly, ai_summary, message
+                    )
+                    persist_log(pool, bindings)
+                    consumer.commit()
 
                     PROCESSING_TIME.observe(time.time() - start_time)
             except KeyboardInterrupt:
                 break
+            except DatabaseWriteError as e:
+                _database_ready.clear()
+                logger.exception("Oracle persistence error: %s", e)
+                logger.info("Retrying database and Kafka connection in %s seconds", reconnect_delay)
+                if stop_event.wait(reconnect_delay):
+                    break
+                reconnect_delay = min(reconnect_delay * 2, KAFKA_RECONNECT_MAX_DELAY_SEC)
             except Exception as e:
                 if stop_event.is_set():
                     break
@@ -334,6 +491,11 @@ def main():
     except KeyboardInterrupt:
         logger.info("Shutting down gracefully...")
     finally:
+        _database_ready.clear()
+        try:
+            pool.close(force=True)
+        except Exception:
+            logger.exception("Oracle pool close failed")
         logger.info("Kafka consumer loop stopped.")
 
 

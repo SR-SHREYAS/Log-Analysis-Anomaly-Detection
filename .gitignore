@@ -37,6 +37,26 @@ processing-service/__pycache__/
 
 # Docker / Data
 *.gz
+.env
+.env.local
+.env.*
+!.env.example
+*.dbf
+*.ora
+oracle_data/
+ollama_data/
+.ollama/
+*.gguf
+*.safetensors
+*.pem
+*.key
+id_ed25519
+id_rsa
+secrets/
+
+# Docker Desktop and local runtime state
+.docker/
+docker-data/
 
 # Test / Coverage artifacts
 coverage.out
@@ -44,3 +64,33 @@ coverage.xml
 junit.xml
 coverage/
 .nyc_output/
+
+# Locally retained legacy material, deliberately excluded from releases.
+/aws/
+/k8s/
+/docs/
+/CHANGELOG.md
+/cliff.toml
+/CODE_OF_CONDUCT.md
+/CONTRIBUTING.md
+/CONTRIBUTORS.md
+/roadmap.md
+/SECURITY.md
+/.github/CODEOWNERS
+/.github/ISSUE_TEMPLATE/
+/.github/PULL_REQUEST_TEMPLATE.md
+/.github/release-drafter-config.yml
+/.github/release.yml
+/.github/workflows/auto-contributors.yml
+/.github/workflows/cd.yml
+/.github/workflows/changelog.yml
+/.github/workflows/welcome-first-pr.yml
+/dashboard/README.md
+/db/README.md
+/scripts/demo_script.py
+/scripts/intensive_demo.py
+/scripts/pipeline.test.sh
+/scripts/test_normal.py
+/scripts/verify_phase1.py
+/scripts/verify_pipeline.sh
+/tests/integration/test_k8s_manifests.py

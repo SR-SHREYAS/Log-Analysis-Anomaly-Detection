@@ -10,6 +10,7 @@ services:
     volumes:
       - zookeeper_data:/var/lib/zookeeper/data
       - zookeeper_log:/var/lib/zookeeper/log
+    restart: unless-stopped
 
   kafka:
     image: confluentinc/cp-kafka:7.3.0
@@ -33,27 +34,34 @@ services:
       start_period: 30s
     volumes:
       - kafka_data:/var/lib/kafka/data
+    restart: unless-stopped
 
-  elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.9
-    ports: ["9200:9200"]
+  oracle:
+    # Official Oracle Database Free Lite image, pinned to the verified digest.
+    image: container-registry.oracle.com/database/free@sha256:0d714311690f0481b49819ff6f35f756441ca165ad3d757c90a8e351fbf567da
+    ports: ["127.0.0.1:1521:1521"]
     environment:
-      - discovery.type=single-node
-      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      ORACLE_PWD: ${ORACLE_DB_PASSWORD:?set ORACLE_DB_PASSWORD in the ignored .env file}
+      ORACLE_APP_USER: ${ORACLE_USER:-sentinel_app}
+      ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:?set ORACLE_APP_PASSWORD in the ignored .env file}
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
+      test: ["CMD-SHELL", "printf 'WHENEVER SQLERROR EXIT SQL.SQLCODE\\nSELECT 1 FROM sentinel_app.logs WHERE 1 = 0;\\nEXIT\\n' | sqlplus -L -s sentinel_app/\"$$ORACLE_APP_PASSWORD\"@//localhost:1521/FREEPDB1 >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 5m
     volumes:
-      - es_data:/usr/share/elasticsearch/data
+      - oracle_data:/opt/oracle/oradata
+      # :Z gives the Oracle container access on Fedora SELinux hosts.
+      - ./db/init:/opt/oracle/scripts/startup:ro,Z
+    restart: unless-stopped
 
   prometheus:
     image: prom/prometheus
     ports: ["9090:9090"]
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+    restart: unless-stopped
 
   grafana:
     image: grafana/grafana
@@ -63,6 +71,7 @@ services:
       - grafana_data:/var/lib/grafana
       - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
       - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards
+    restart: unless-stopped
 
   # -----------------------------------------------------------
   # Application services
@@ -87,7 +96,11 @@ services:
       - "8002:8002"
     environment:
       KAFKA_BROKER: kafka:9092
-      ES_URL: http://elasticsearch:9200
+      ORACLE_USER: ${ORACLE_USER:-sentinel_app}
+      ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:?set ORACLE_APP_PASSWORD in the ignored .env file}
+      ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
+      ORACLE_POOL_MIN: ${ORACLE_POOL_MIN:-1}
+      ORACLE_POOL_MAX: ${ORACLE_POOL_MAX:-4}
       OLLAMA_HOST: http://ollama:11434
       OLLAMA_MODEL: llama3.2:1b
       OLLAMA_REQUEST_TIMEOUT: 30
@@ -95,7 +108,7 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
-      elasticsearch:
+      oracle:
         condition: service_healthy
       ollama:
         condition: service_healthy
@@ -119,9 +132,13 @@ services:
       context: ./dashboard
     ports: ["3001:3001"]
     environment:
-      ES_URL: http://elasticsearch:9200
+      ORACLE_USER: ${ORACLE_USER:-sentinel_app}
+      ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:?set ORACLE_APP_PASSWORD in the ignored .env file}
+      ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
+      ORACLE_POOL_MIN: ${ORACLE_POOL_MIN:-1}
+      ORACLE_POOL_MAX: ${ORACLE_POOL_MAX:-4}
     depends_on:
-      elasticsearch:
+      oracle:
         condition: service_healthy
     restart: unless-stopped
 
@@ -129,7 +146,7 @@ volumes:
   zookeeper_data:
   zookeeper_log:
   kafka_data:
-  es_data:
+  oracle_data:
   grafana_data:
   ollama_data:
 

@@ -1,7 +1,8 @@
 {
-  "name": "dashboard",
+  "name": "log-analysis-anomaly-detection-dashboard",
   "private": true,
   "version": "0.0.0",
+  "description": "Web dashboard for the Log Analysis & Anomaly Detection System.",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -19,6 +20,7 @@
     "axios": "^1.13.2",
     "express": "^4.21.0",
     "lucide-react": "^0.562.0",
+    "oracledb": "6.10.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

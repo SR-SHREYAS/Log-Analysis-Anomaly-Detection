@@ -5,7 +5,7 @@ Run with:  pytest test_processor.py -v
 import time
 from collections import deque
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -20,8 +20,13 @@ from processor import (
     OLLAMA_COOLDOWN_SEC,
     OLLAMA_MODEL,
     TRAIN_INTERVAL,
+    DatabaseWriteError,
+    build_log_bindings,
     check_rate_anomaly,
     has_keyword_indicator,
+    is_duplicate_kafka_coordinate,
+    optional_text,
+    persist_log,
     run_ai_analysis,
     train_if_needed,
 )
@@ -227,7 +232,7 @@ def test_build_kafka_consumer_sets_backoff_config():
         with (
             patch("processor.TemplateMiner"),
             patch("processor.TemplateMinerConfig"),
-            patch("processor.Elasticsearch"),
+            patch("processor.create_database_pool") as mock_pool,
             patch("processor.start_http_server"),
             patch("processor.start_health_server"),
             patch("processor.signal.signal"),
@@ -235,13 +240,17 @@ def test_build_kafka_consumer_sets_backoff_config():
             patch(
                 "processor.os.getenv",
                 side_effect=lambda key, default=None: {
-                    "ES_URL": "http://localhost:9200",
+                    "ORACLE_APP_PASSWORD": "test-password",
                     "KAFKA_BROKER": "localhost:9092",
                     "LOG_LEVEL": "INFO",
                 }.get(key, default),
             ),
             patch("processor.threading.Event") as mock_event,
         ):
+            ready_cursor = (
+                mock_pool.return_value.acquire.return_value.cursor.return_value.__enter__.return_value
+            )
+            ready_cursor.execute.return_value = None
             mock_event.return_value.is_set.side_effect = [False, True]
             mock_consumer.return_value = EmptyConsumer()
             from processor import main
@@ -252,6 +261,7 @@ def test_build_kafka_consumer_sets_backoff_config():
     assert kwargs["retry_backoff_ms"] == KAFKA_RETRY_BACKOFF_MS
     assert kwargs["reconnect_backoff_ms"] == KAFKA_RECONNECT_BACKOFF_MS
     assert kwargs["reconnect_backoff_max_ms"] == KAFKA_RECONNECT_BACKOFF_MAX_MS
+    assert kwargs["enable_auto_commit"] is False
 
 
 def test_main_reconnects_with_exponential_backoff_sequence():
@@ -288,7 +298,7 @@ def test_main_reconnects_with_exponential_backoff_sequence():
         ),
         patch("processor.TemplateMiner"),
         patch("processor.TemplateMinerConfig"),
-        patch("processor.Elasticsearch"),
+        patch("processor.create_database_pool") as mock_pool,
         patch("processor.start_http_server"),
         patch("processor.start_health_server"),
         patch("processor.signal.signal"),
@@ -296,13 +306,17 @@ def test_main_reconnects_with_exponential_backoff_sequence():
         patch(
             "processor.os.getenv",
             side_effect=lambda key, default=None: {
-                "ES_URL": "http://localhost:9200",
+                "ORACLE_APP_PASSWORD": "test-password",
                 "KAFKA_BROKER": "localhost:9092",
                 "LOG_LEVEL": "INFO",
             }.get(key, default),
         ),
         patch("processor.threading.Event", return_value=stop_event),
     ):
+        ready_cursor = (
+            mock_pool.return_value.acquire.return_value.cursor.return_value.__enter__.return_value
+        )
+        ready_cursor.execute.return_value = None
         stop_event.wait = wait_fn
         from processor import main
 
@@ -326,7 +340,7 @@ def test_main_exponential_backoff_sequence_and_cap():
         patch("processor.KafkaConsumer", side_effect=Exception("connection fail")),
         patch("processor.TemplateMiner"),
         patch("processor.TemplateMinerConfig"),
-        patch("processor.Elasticsearch"),
+        patch("processor.create_database_pool") as mock_pool,
         patch("processor.start_http_server"),
         patch("processor.start_health_server"),
         patch("processor.signal.signal"),
@@ -334,16 +348,93 @@ def test_main_exponential_backoff_sequence_and_cap():
         patch(
             "processor.os.getenv",
             side_effect=lambda key, default=None: {
-                "ES_URL": "http://localhost:9200",
+                "ORACLE_APP_PASSWORD": "test-password",
                 "KAFKA_BROKER": "localhost:9092",
                 "LOG_LEVEL": "INFO",
             }.get(key, default),
         ),
         patch("processor.threading.Event", return_value=stop_event),
     ):
+        ready_cursor = (
+            mock_pool.return_value.acquire.return_value.cursor.return_value.__enter__.return_value
+        )
+        ready_cursor.execute.return_value = None
         stop_event.wait = wait_fn
         from processor import main
 
         main()
 
     assert waits == [1, 2, 4, 8, 16, 32, 60, 60]
+
+
+# ---------------------------------------------------------------------------
+# Oracle persistence
+# ---------------------------------------------------------------------------
+
+def test_optional_text_normalizes_oracle_empty_strings():
+    assert optional_text("") is None
+    assert optional_text(None) is None
+    assert optional_text("trace-1") == "trace-1"
+
+
+def test_build_log_bindings_preserves_kafka_coordinates():
+    message = type("Message", (), {"topic": "raw-logs", "partition": 2, "offset": 42})()
+    bindings = build_log_bindings(
+        "Database error", {"service": "api", "level": "error", "timestamp": 100},
+        3, True, "Investigate database", message,
+    )
+    assert bindings["kafka_topic"] == "raw-logs"
+    assert bindings["kafka_partition"] == 2
+    assert bindings["kafka_offset"] == 42
+    assert bindings["level_value"] == "error"
+    assert bindings["is_anomaly"] == "Y"
+    assert bindings["timestamp_log"] == 100
+
+
+def test_persist_log_commits_successfully():
+    cursor = MagicMock()
+    connection = MagicMock()
+    connection.cursor.return_value.__enter__.return_value = cursor
+    pool = MagicMock()
+    pool.acquire.return_value = connection
+    bindings = {"kafka_topic": "raw-logs", "kafka_partition": 0, "kafka_offset": 1}
+    persist_log(pool, bindings)
+    connection.commit.assert_called_once()
+    cursor.execute.assert_called_once()
+
+
+def test_persist_log_treats_only_replay_constraint_as_success(monkeypatch):
+    class FakeIntegrityError(Exception):
+        pass
+
+    class OracleError:
+        code = 1
+
+        def __str__(self):
+            return "ORA-00001: SENTINEL_APP.LOGS_KAFKA_COORDINATE_UK violated"
+
+    monkeypatch.setattr(processor.oracledb, "IntegrityError", FakeIntegrityError)
+    duplicate = FakeIntegrityError(OracleError())
+    assert is_duplicate_kafka_coordinate(duplicate) is True
+
+    cursor = MagicMock()
+    cursor.execute.side_effect = duplicate
+    connection = MagicMock()
+    connection.cursor.return_value.__enter__.return_value = cursor
+    pool = MagicMock()
+    pool.acquire.return_value = connection
+
+    assert persist_log(
+        pool, {"kafka_topic": "raw-logs", "kafka_partition": 0, "kafka_offset": 1}
+    ) is True
+    connection.commit.assert_not_called()
+    connection.rollback.assert_not_called()
+
+
+def test_persist_log_raises_after_bounded_failures(monkeypatch):
+    pool = MagicMock()
+    pool.acquire.side_effect = RuntimeError("database down")
+    monkeypatch.setattr("processor.DB_WRITE_RETRY_DELAY_SEC", 0)
+    with pytest.raises(DatabaseWriteError):
+        persist_log(pool, {"kafka_topic": "raw-logs", "kafka_partition": 0, "kafka_offset": 1})
+    assert pool.acquire.call_count == 3

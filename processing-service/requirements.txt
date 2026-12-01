@@ -1,5 +1,5 @@
 kafka-python==2.0.6
-elasticsearch==8.17.0
+oracledb==3.4.0
 drain3==0.9.11
 scikit-learn==1.6.1
 prometheus-client==0.21.1

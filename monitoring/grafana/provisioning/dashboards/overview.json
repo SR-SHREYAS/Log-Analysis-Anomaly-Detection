@@ -214,12 +214,12 @@
         "legend": { "calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true },
         "tooltip": { "mode": "single", "sort": "none" }
       },
-      "title": "❌ ES Write Errors",
+      "title": "❌ Database Write Errors",
       "type": "timeseries",
       "targets": [
         {
-          "expr": "rate(es_write_errors_total[5m])",
-          "legendFormat": "ES Errors/s",
+          "expr": "rate(database_write_errors_total[5m])",
+          "legendFormat": "Database Errors/s",
           "refId": "A"
         }
       ]
@@ -281,12 +281,12 @@
   "refresh": "5s",
   "schemaVersion": 38,
   "style": "dark",
-  "tags": ["sentinel", "observability", "sre"],
+  "tags": ["log-analysis", "anomaly-detection", "observability"],
   "templating": { "list": [] },
   "time": { "from": "now-15m", "to": "now" },
   "timepicker": {},
   "timezone": "",
-  "title": "Sentinel AI Overview",
+  "title": "Log Analysis & Anomaly Detection System",
   "uid": "sentinel-overview",
   "version": 1
 }

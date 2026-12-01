@@ -167,6 +167,51 @@ func TestHandleIngest_MissingLevel(t *testing.T) {
 	}
 }
 
+func TestHandleIngest_RejectsMetadataTooLargeForOracle(t *testing.T) {
+	tests := []struct {
+		name  string
+		field string
+		value string
+	}{
+		{"service", "service", strings.Repeat("s", maxServiceLength+1)},
+		{"level", "level", strings.Repeat("l", maxLevelLength+1)},
+		{"trace ID", "trace_id", strings.Repeat("t", maxTraceIDLength+1)},
+		{"host", "host", strings.Repeat("h", maxHostLength+1)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mw := &mockWriter{}
+			srv := NewServer(mw)
+			defer srv.Shutdown(context.Background())
+
+			body := fmt.Sprintf(
+				`{"service":"test-svc","level":"info","message":"hello","%s":"%s"}`,
+				tt.field,
+				tt.value,
+			)
+			if tt.field == "service" {
+				body = fmt.Sprintf(`{"service":"%s","level":"info","message":"hello"}`, tt.value)
+			}
+			if tt.field == "level" {
+				body = fmt.Sprintf(`{"service":"test-svc","level":"%s","message":"hello"}`, tt.value)
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			srv.router.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if mw.getWriteCount() != 0 {
+				t.Fatalf("oversized %s was sent to Kafka", tt.field)
+			}
+		})
+	}
+}
+
 func TestHandleIngest_QueueFull_429(t *testing.T) {
 	t.Setenv("INGEST_QUEUE_CAPACITY", "1")
 	t.Setenv("INGEST_WORKERS", "1")
@@ -225,6 +270,25 @@ func TestHandleIngest_QueueFull_429(t *testing.T) {
 	json.Unmarshal(rec3.Body.Bytes(), &resp)
 	if resp["error"] != "ingestion queue full, retry later" {
 		t.Errorf("expected 'ingestion queue full, retry later', got %q", resp["error"])
+	}
+}
+
+func TestHandleIngest_RejectsWhenKafkaUnavailable(t *testing.T) {
+	mw := &mockWriter{pingErr: errors.New("broker unavailable")}
+	srv := NewServer(mw)
+	defer srv.Shutdown(context.Background())
+
+	body := `{"service":"test-svc","level":"info","message":"hello"}`
+	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if mw.getWriteCount() != 0 {
+		t.Fatal("log was queued while Kafka was unavailable")
 	}
 }
 

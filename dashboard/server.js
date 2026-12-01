@@ -1,60 +1,90 @@
 import express from 'express'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
+import {
+  checkDatabaseReady,
+  closeDatabase,
+  getDatabasePool,
+  initializeDatabase,
+} from './database.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
-
-const ES_URL = process.env.ES_URL || 'http://localhost:9200'
 const PORT = process.env.PORT || 3001
+
+const LOGS_SQL = `
+  SELECT * FROM (
+    SELECT
+      RAWTOHEX(log_id) AS "_id",
+      message AS "message",
+      NVL(service, 'unknown') AS "service",
+      NVL("level", 'unknown') AS "level",
+      NVL(trace_id, '') AS "trace_id",
+      NVL(host, '') AS "host",
+      timestamp_log AS "timestamp_log",
+      CASE is_anomaly WHEN 'Y' THEN 1 ELSE 0 END AS "is_anomaly",
+      NVL(ai_explanation, 'Normal') AS "ai_explanation",
+      cluster_id AS "cluster_id",
+      timestamp_processed AS "timestamp_processed"
+    FROM logs
+    ORDER BY timestamp_log DESC NULLS LAST, log_id DESC
+  ) WHERE ROWNUM <= :row_limit
+`
+
+function normalizeSize(value) {
+  if (value === undefined) return 50
+  const parsed = Number(value)
+  if (!Number.isInteger(parsed)) return 50
+  return Math.min(Math.max(parsed, 1), 200)
+}
+
+function mapLog(row) {
+  return {
+    ...row,
+    message: row.message ?? '',
+    service: row.service ?? 'unknown',
+    level: row.level ?? 'unknown',
+    trace_id: row.trace_id ?? '',
+    host: row.host ?? '',
+    is_anomaly: Boolean(row.is_anomaly),
+    ai_explanation: row.ai_explanation ?? 'Normal',
+    timestamp_log: row.timestamp_log === null ? null : Number(row.timestamp_log),
+    timestamp_processed: Number(row.timestamp_processed),
+  }
+}
 
 const app = express()
 app.use(express.json())
 
-// -----------------------------------------------------------------------
-// API endpoints
-// -----------------------------------------------------------------------
-
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok' })
-})
-
-app.get('/api/logs', async (req, res) => {
+app.get('/api/health', async (_req, res) => {
   try {
-    const size = Math.min(parseInt(req.query.size) || 50, 200)
-    const esRes = await fetch(`${ES_URL}/logs-index/_search`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        size,
-        sort: [{ timestamp_log: { order: 'desc', unmapped_type: 'boolean' } }],
-      }),
-    })
-
-    if (!esRes.ok) {
-      throw new Error(`Elasticsearch returned ${esRes.status}`)
-    }
-
-    const data = await esRes.json()
-    const logs = (data.hits?.hits || []).map((hit) => ({
-      ...hit._source,
-      _id: hit._id,
-    }))
-    res.json(logs)
+    await checkDatabaseReady()
+    res.json({ status: 'ok' })
   } catch (err) {
-    console.error('ES query failed:', err.message)
-    res.status(502).json({ error: 'Failed to fetch logs' })
+    console.error('Oracle health check failed:', err.message)
+    res.status(503).json({ status: 'unhealthy', error: 'Database unavailable' })
   }
 })
 
-// -----------------------------------------------------------------------
-// Static file serving (production — built React app)
-// -----------------------------------------------------------------------
+app.get('/api/logs', async (req, res) => {
+  let connection
+  try {
+    connection = await getDatabasePool().getConnection()
+    const result = await connection.execute(LOGS_SQL, {
+      row_limit: normalizeSize(req.query.size),
+    })
+    res.json((result.rows || []).map(mapLog))
+  } catch (err) {
+    console.error('Oracle query failed:', err.message)
+    res.status(502).json({ error: 'Failed to fetch logs' })
+  } finally {
+    if (connection) await connection.close()
+  }
+})
 
 const distPath = join(__dirname, 'dist')
 app.use(express.static(distPath))
 
-// SPA fallback: serve index.html for all non-API routes
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api/')) return next()
   res.sendFile(join(distPath, 'index.html'), (err) => {
@@ -62,16 +92,29 @@ app.get('*', (req, res, next) => {
   })
 })
 
-// -----------------------------------------------------------------------
-// Start
-// -----------------------------------------------------------------------
-
 const isMain = process.argv[1] === __filename
 if (isMain) {
-  app.listen(PORT, () => {
-    console.log(`Sentinel dashboard server running on http://localhost:${PORT}`)
-    console.log(`Proxying ES requests to ${ES_URL}`)
-  })
+  initializeDatabase()
+    .then(() => {
+      const server = app.listen(PORT, () => {
+        console.log(
+          `Log Analysis & Anomaly Detection dashboard running on http://localhost:${PORT}`,
+        )
+        console.log('Connected to Oracle Database in Thin mode')
+      })
+      const shutdown = () => {
+        server.close(async () => {
+          await closeDatabase()
+          process.exit(0)
+        })
+      }
+      process.once('SIGTERM', shutdown)
+      process.once('SIGINT', shutdown)
+    })
+    .catch((err) => {
+      console.error('Oracle initialization failed:', err.message)
+      process.exit(1)
+    })
 }
 
-export { app, ES_URL }
+export { app, LOGS_SQL, normalizeSize }

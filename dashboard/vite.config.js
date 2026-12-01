@@ -10,8 +10,13 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    environmentOptions: {
+      jsdom: {
+        url: 'http://localhost/',
+      },
+    },
     globals: true,
-    setupFiles: [],
+    setupFiles: ['./src/testSetup.js'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],

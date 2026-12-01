@@ -151,7 +151,7 @@ function App() {
             color: 'var(--color-white)',
           }}
         >
-          SENTINEL <span style={{ color: 'var(--color-slate-600)' }}>//</span>{' '}
+          LOG ANALYSIS <span style={{ color: 'var(--color-slate-600)' }}>//</span>{' '}
           INCIDENT COMMAND
         </h1>
       </div>
@@ -318,7 +318,7 @@ function App() {
             }}
           >
             {isReconnecting
-              ? 'Connection lost. Reconnecting to Sentinel backend...'
+              ? 'Connection lost. Reconnecting to the analysis backend...'
               : 'Waiting for incoming transmission...'}
           </div>
         )}
