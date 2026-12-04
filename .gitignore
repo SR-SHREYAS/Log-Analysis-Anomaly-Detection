@@ -69,6 +69,9 @@ coverage/
 /aws/
 /k8s/
 /docs/*
+!/docs/api/
+/docs/api/*
+!/docs/api/authentication.md
 !/docs/database/
 /docs/database/*
 !/docs/database/migrations.md

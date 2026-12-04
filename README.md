@@ -58,8 +58,14 @@ curl -X POST http://localhost:8080/ingest \
   -d '{"service":"checkout","level":"error","message":"database connection refused"}'
 ```
 
-The dashboard reads `GET /api/logs` from the Go API. The response is a bare JSON
-array, sorted by `timestamp_log` descending with nulls last and `log_id` descending
+The Go API uses Oracle-backed users and sessions. Public registration is disabled
+by default. See the [authentication guide](docs/api/authentication.md) for
+provisioning with `make userctl`, login, and session management.
+
+The current React dashboard cannot sign in. `GET /api/logs` denies access by
+default because the table is shared. For isolated local API testing,
+`AUTH_ALLOW_LEGACY_LOG_ACCESS=true` permits authenticated requests to retrieve
+all logs. With that setting, the response remains a bare JSON array, sorted by `timestamp_log` descending with nulls last and `log_id` descending
 for ties. The `size` parameter defaults to 50 when omitted or invalid. Integer
 values are clamped to 1–200. As before, a blank value is treated as zero and
 clamped to 1. Identifiers are uppercase hexadecimal, timestamps are numeric
@@ -89,6 +95,7 @@ make migrate-up
 set -a
 . ./.env
 set +a
+export AUTH_COOKIE_SECURE=false  # Local HTTP only
 make api
 ```
 
@@ -135,6 +142,9 @@ read-only integration check from `backend/`.
 RUN_ORACLE_INTEGRATION=1 go test -run TestDashboardRepositoryLiveOracle -v ./internal/repository
 ```
 
+The [authentication guide](docs/api/authentication.md) describes the live
+Oracle authentication suite and local HTTP verification.
+
 Run `make migrate-status`, `make migrate-validate`, or `make migrate-version`
 to inspect migration state. The [Oracle migration guide](docs/database/migrations.md)
 includes the opt-in integration suite and recovery procedure.
@@ -155,6 +165,7 @@ backend/                       Shared Go module
   cmd/api/                      Dashboard API and frontend server
   cmd/ingestion/                Ingestion service entry point
   cmd/migrate/                  Oracle migration CLI
+  cmd/userctl/                  Local account provisioning CLI
   internal/                     Dashboard and ingestion implementation
 monitoring/                    Prometheus and Grafana provisioning
 processing-service/            Kafka-to-Oracle analysis service

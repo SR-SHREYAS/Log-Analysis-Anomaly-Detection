@@ -10,7 +10,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/config"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/handler"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/middleware"
 )
 
 const (
@@ -18,10 +20,15 @@ const (
 	dashboardLogs   = "/api/logs"
 )
 
-func NewDashboard(h *handler.Dashboard, frontend *os.Root) http.Handler {
+func NewDashboard(h *handler.Dashboard, frontend *os.Root, authentication handler.AuthService, cfg config.Auth) http.Handler {
 	r := gin.New()
+	_ = r.SetTrustedProxies(nil)
 	r.Use(gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, _ any) {
 		slog.Error("dashboard request panicked")
+		if c.Request.URL.Path == authPath || strings.HasPrefix(c.Request.URL.Path, authPath+"/") {
+			middleware.Abort(c, middleware.InternalError)
+			return
+		}
 		c.AbortWithStatus(http.StatusInternalServerError)
 	}))
 	r.RedirectTrailingSlash = false
@@ -29,18 +36,27 @@ func NewDashboard(h *handler.Dashboard, frontend *os.Root) http.Handler {
 
 	r.GET(dashboardHealth, h.Health)
 	r.HEAD(dashboardHealth, h.Health)
-	r.GET(dashboardLogs, h.Logs)
-	r.HEAD(dashboardLogs, h.Logs)
+	authenticate := registerAuth(r, authentication, cfg)
+	legacyAccess := authenticate
+	if !cfg.AllowLegacyLogAccess {
+		legacyAccess = func(c *gin.Context) { middleware.Abort(c, middleware.Forbidden) }
+	}
+	r.GET(dashboardLogs, legacyAccess, h.Logs)
+	r.HEAD(dashboardLogs, legacyAccess, h.Logs)
 
 	options := func(c *gin.Context) {
 		c.Header("Allow", "GET,HEAD")
 		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("GET,HEAD"))
 	}
 	r.OPTIONS(dashboardHealth, options)
-	r.OPTIONS(dashboardLogs, options)
-	r.NoRoute(gin.WrapF(func(w http.ResponseWriter, req *http.Request) {
-		serveDashboard(w, req, frontend)
-	}))
+	r.OPTIONS(dashboardLogs, legacyAccess, options)
+	r.NoRoute(func(c *gin.Context) {
+		if c.Request.URL.Path == authPath || strings.HasPrefix(c.Request.URL.Path, authPath+"/") {
+			middleware.Abort(c, middleware.NotFound)
+			return
+		}
+		serveDashboard(c.Writer, c.Request, frontend)
+	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		// Express matches API paths case-insensitively and allows one trailing slash.

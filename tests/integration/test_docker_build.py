@@ -113,3 +113,28 @@ def test_compose_gates_only_oracle_dependent_apps_on_migration():
     check = " ".join(services["oracle"]["healthcheck"]["test"]).lower()
     assert "user_tab_privs_recd" in check
     assert not re.search(r"\bfrom\s+logs\b", check)
+
+
+def test_compose_auth_defaults_are_scoped_to_local_dashboard():
+    try:
+        subprocess.run(["docker", "compose", "version"], check=True, capture_output=True)
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        pytest.skip("Docker Compose CLI required to render auth configuration")
+
+    env = {key: value for key, value in os.environ.items() if not key.startswith("AUTH_")}
+    rendered = subprocess.run(
+        ["docker", "compose", "--env-file", "/dev/null", "config", "--format", "json"],
+        cwd=REPO_ROOT,
+        env={**env, "ORACLE_DB_PASSWORD": "test-config", "ORACLE_APP_PASSWORD": "test-config"},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    services = json.loads(rendered.stdout)["services"]
+    dashboard = services["dashboard"]
+    assert dashboard["ports"][0]["host_ip"] == "127.0.0.1"
+    assert dashboard["environment"]["AUTH_COOKIE_SECURE"] == "false"
+    assert dashboard["environment"]["AUTH_REGISTRATION_ENABLED"] == "false"
+    assert dashboard["environment"]["AUTH_ALLOW_LEGACY_LOG_ACCESS"] == "false"
+    for service in ("ingestion-service", "migrate", "processing-service"):
+        assert not any(key.startswith("AUTH_") for key in services[service]["environment"])

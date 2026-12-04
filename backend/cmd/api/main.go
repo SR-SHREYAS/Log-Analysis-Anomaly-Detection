@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/auth"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/config"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/database"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/handler"
@@ -49,9 +50,15 @@ func run(ctx context.Context) error {
 
 	checkReady := func(ctx context.Context) error { return database.CheckReady(ctx, db) }
 	dashboard := service.NewDashboard(repository.NewDashboard(db), checkReady, cfg.Oracle.QueryTimeout)
+	hasher, err := auth.NewPasswordHasher(cfg.Auth.HashMaxConcurrency)
+	if err != nil {
+		return err
+	}
+	authentication := service.NewAuth(repository.NewAuth(db), hasher, cfg.Oracle.QueryTimeout,
+		cfg.Auth.SessionTTL, cfg.Auth.SessionTouchInterval)
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           router.NewDashboard(handler.NewDashboard(dashboard), frontend),
+		Handler:           router.NewDashboard(handler.NewDashboard(dashboard), frontend, authentication, cfg.Auth),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

@@ -69,7 +69,7 @@ jobs:
       - run: npm run lint
 
   test-go:
-    name: Test Ingestion, Dashboard and Migrations (Go)
+    name: Test Ingestion, Dashboard, Authentication and Migrations (Go)
     needs: lint-go
     runs-on: ubuntu-latest
     defaults:
@@ -91,7 +91,7 @@ jobs:
         run: go test -v -race -coverprofile=coverage.out ./...
 
       - name: Build Go entry points
-        run: go build ./cmd/api ./cmd/ingestion ./cmd/migrate
+        run: go build ./cmd/api ./cmd/ingestion ./cmd/migrate ./cmd/userctl
 
       - name: Upload coverage
         uses: actions/upload-artifact@v4
@@ -124,7 +124,7 @@ jobs:
         run: pytest test_processor.py -v --tb=short --cov=processor --cov-report=term
 
   test-oracle-migrations:
-    name: Test Oracle migrations on a live database
+    name: Test migrations and authentication on a live Oracle database
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -143,12 +143,17 @@ jobs:
           COMPOSE_PROJECT_NAME: sentinel-migration-ci-${{ github.run_id }}
           ORACLE_CONNECT_STRING: 127.0.0.1:1521/FREEPDB1
           RUN_ORACLE_MIGRATION_INTEGRATION: "1"
+          RUN_ORACLE_AUTH_INTEGRATION: "1"
+          RUN_ORACLE_INTEGRATION: "1"
         run: |
           export ORACLE_DB_PASSWORD="OracleA1_$(openssl rand -hex 12)"
           export ORACLE_APP_PASSWORD="OracleA1_$(openssl rand -hex 12)"
           export MIGRATION_TEST_SYS_PASSWORD="$ORACLE_DB_PASSWORD"
           docker compose up -d --wait --wait-timeout 600 oracle
           go -C backend test -count=1 -v -run '^TestOracleMigrations$' ./internal/database/migration
+          go -C backend test -count=1 -v -run '^TestOracleAuthentication$' ./internal/database/migration
+          docker compose run --rm --build migrate up
+          go -C backend test -count=1 -v -run '^TestDashboardRepositoryLiveOracle$' ./internal/repository
 
   test-node:
     name: Test and Build React Dashboard

@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/auth"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/config"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/handler"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/model"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/service"
@@ -32,12 +34,28 @@ func (repo *dashboardRepository) Logs(_ context.Context, limit int) ([]model.Das
 
 func dashboardRouter(repo *dashboardRepository, readyError error, frontend *os.Root) http.Handler {
 	svc := service.NewDashboard(repo, func(context.Context) error { return readyError }, time.Second)
-	return NewDashboard(handler.NewDashboard(svc), frontend)
+	return NewDashboard(handler.NewDashboard(svc), frontend, dashboardAuth{}, config.Auth{AllowLegacyLogAccess: true})
+}
+
+type dashboardAuth struct {
+	handler.AuthService
+}
+
+const testDashboardToken = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+func (dashboardAuth) Authenticate(_ context.Context, token auth.TokenHash) (auth.Principal, error) {
+	expected, _ := auth.HashToken(testDashboardToken)
+	if token != expected {
+		return auth.Principal{}, auth.ErrUnauthenticated
+	}
+	return auth.Principal{Status: model.UserActive}, nil
 }
 
 func request(r http.Handler, method, target string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: testDashboardToken})
 	res := httptest.NewRecorder()
-	r.ServeHTTP(res, httptest.NewRequest(method, target, nil))
+	r.ServeHTTP(res, req)
 	return res
 }
 
@@ -194,5 +212,23 @@ func TestDashboardStaticAndRouting(t *testing.T) {
 	}
 	if res := request(r, http.MethodOptions, "/api/logs"); res.Header().Get("Allow") != "GET,HEAD" || res.Code != 200 {
 		t.Errorf("OPTIONS /api/logs = %d %v", res.Code, res.Header())
+	}
+}
+
+func TestDashboardLogsFailClosed(t *testing.T) {
+	repo := &dashboardRepository{}
+	svc := service.NewDashboard(repo, nil, time.Second)
+	r := NewDashboard(handler.NewDashboard(svc), nil, dashboardAuth{}, config.Auth{})
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions} {
+		res := request(r, method, "/API/LOGS/")
+		if res.Code != http.StatusForbidden || repo.limit != 0 {
+			t.Errorf("%s logs returned %d and called the repository with %d", method, res.Code, repo.limit)
+		}
+	}
+	r = dashboardRouter(repo, nil, nil)
+	res := httptest.NewRecorder()
+	r.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/logs", nil))
+	if res.Code != http.StatusUnauthorized || repo.limit != 0 {
+		t.Fatalf("enabled logs without a session: %d, repo limit %d", res.Code, repo.limit)
 	}
 }

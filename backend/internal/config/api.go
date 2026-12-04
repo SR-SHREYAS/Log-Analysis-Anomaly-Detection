@@ -13,6 +13,7 @@ type API struct {
 	ListenAddr  string
 	FrontendDir string
 	Oracle      Oracle
+	Auth        Auth
 }
 
 type Oracle struct {
@@ -33,7 +34,12 @@ func LoadAPI() (API, error) {
 	}
 
 	// Keep the existing pool settings and their base-10 parseInt semantics.
-	oracle, err := loadOracle(oraclePoolSize("ORACLE_POOL_MIN", 1), oraclePoolSize("ORACLE_POOL_MAX", 4))
+	oracle, err := LoadAPIOracle()
+	if err != nil {
+		return API{}, err
+	}
+
+	auth, err := loadAuth()
 	if err != nil {
 		return API{}, err
 	}
@@ -42,7 +48,12 @@ func LoadAPI() (API, error) {
 		ListenAddr:  net.JoinHostPort("", strconv.FormatUint(port, 10)),
 		FrontendDir: stringValue("DASHBOARD_DIST_DIR", "../dashboard/dist"),
 		Oracle:      oracle,
+		Auth:        auth,
 	}, nil
+}
+
+func LoadAPIOracle() (Oracle, error) {
+	return loadOracle(oraclePoolSize("ORACLE_POOL_MIN", 1), oraclePoolSize("ORACLE_POOL_MAX", 4))
 }
 
 func loadOracle(poolMin, poolMax int) (Oracle, error) {

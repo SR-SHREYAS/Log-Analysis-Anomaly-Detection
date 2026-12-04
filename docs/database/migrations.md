@@ -60,8 +60,11 @@ Compose waits until the application user can connect to Oracle and see the
 bootstrap grant on `SYS.DBMS_LOCK`. The one-shot `migrate` container creates
 history and runs `000001_initial_logs.sql` to create `logs`, the primary and
 Kafka-coordinate uniqueness constraints, the anomaly check and the existing
-descending index. The dashboard and processor wait for the runner to exit
-successfully. Ingestion depends on Kafka health.
+descending index. The runner then applies versions 2 and 3 for the
+[authentication tables](../api/authentication.md). Existing versioned schemas
+apply the pending versions in order and preserve log data. The dashboard and
+processor wait for the runner to exit successfully. Ingestion depends on Kafka
+health.
 
 When the runner finds legacy history, it checks the original
 `VERSION VARCHAR2(100 CHAR)` primary key and

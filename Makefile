@@ -1,4 +1,4 @@
-.PHONY: up status api frontend test lint help migrate-up migrate-status migrate-validate migrate-version
+.PHONY: up status api frontend test lint help userctl migrate-up migrate-status migrate-validate migrate-version
 
 DOCKER_CONTEXT ?=
 COMPOSE = docker $(if $(DOCKER_CONTEXT),--context $(DOCKER_CONTEXT)) compose
@@ -8,6 +8,7 @@ help:
 	@echo "make up      — Build and start the Compose application"
 	@echo "make status  — Show Compose service status"
 	@echo "make api     — Run the Go dashboard API on port 3001"
+	@echo "make userctl — Build backend/bin/userctl"
 	@echo "make frontend — Run the Vite development server"
 	@echo "make test    — Run Go, Python, and React tests and build React"
 	@echo "make lint    — Run Go fmt/vet, Python ruff, React lint"
@@ -21,6 +22,10 @@ status:
 
 api:
 	cd backend && go run ./cmd/api
+
+userctl:
+	mkdir -p backend/bin
+	cd backend && go build -o bin/userctl ./cmd/userctl
 
 frontend:
 	cd dashboard && npm run dev

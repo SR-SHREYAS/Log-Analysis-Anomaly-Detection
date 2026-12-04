@@ -30,70 +30,20 @@ func TestOracleMigrations(t *testing.T) {
 	if os.Getenv("RUN_ORACLE_MIGRATION_INTEGRATION") != "1" {
 		t.Skip("set RUN_ORACLE_MIGRATION_INTEGRATION=1 to test isolated Oracle schemas")
 	}
-	adminPassword := os.Getenv("MIGRATION_TEST_SYS_PASSWORD")
-	endpoint := os.Getenv("ORACLE_CONNECT_STRING")
-	if adminPassword == "" || endpoint == "" {
-		t.Fatal("set MIGRATION_TEST_SYS_PASSWORD and ORACLE_CONNECT_STRING for an isolated test PDB")
-	}
 	initial, err := os.ReadFile(filepath.Join(productionMigrations, "000001_initial_logs.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	admin, err := database.NewOraclePool(config.Oracle{
-		User: "SYS", Password: adminPassword, ConnectString: endpoint, PoolMax: 1,
-		ConnectTimeout: 10 * time.Second, QueryTimeout: 20 * time.Second,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	var pdb string
-	if err := admin.QueryRowContext(ctx, `SELECT SYS_CONTEXT('USERENV', 'CON_NAME') FROM dual`).Scan(&pdb); err != nil {
-		t.Fatal(dbProblem("connect to test PDB as SYS", err))
-	}
-	if pdb == "CDB$ROOT" || pdb == "PDB$SEED" {
-		t.Fatal("connect to a writable test PDB")
-	}
+	admin := oracleTestAdmin(t, ctx)
 
 	newSchema := func(t *testing.T) (*sql.DB, string) {
 		t.Helper()
-		// Only generated ASCII hex occurs in these test-only Oracle identifiers and passwords.
-		var entropy [16]byte
-		if _, err := rand.Read(entropy[:]); err != nil {
-			t.Fatal(err)
-		}
-		user := fmt.Sprintf("SNT_M_%X", entropy[:7])
-		password := fmt.Sprintf("TestA1_%x", entropy[7:])
-		execOracle(t, ctx, admin, fmt.Sprintf(`CREATE USER %s IDENTIFIED BY "%s" DEFAULT TABLESPACE SENTINEL_DATA QUOTA 20M ON SENTINEL_DATA`,
-			user, password))
-		t.Cleanup(func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			if _, err := admin.ExecContext(cleanup, "DROP USER "+user+" CASCADE"); err != nil {
-				t.Error(dbProblem("drop test schema", err))
-			}
-		})
-		execOracle(t, ctx, admin, "GRANT CREATE SESSION, CREATE TABLE TO "+user)
-		execOracle(t, ctx, admin, "GRANT EXECUTE ON SYS.DBMS_LOCK TO "+user)
+		pool, _ := createOracleTestSchema(t, ctx, admin)
 		dir := t.TempDir()
 		writeFixture(t, dir, "000001_initial_logs.sql", string(initial))
-		t.Setenv("ORACLE_USER", user)
-		t.Setenv("ORACLE_APP_PASSWORD", password)
 		t.Setenv("MIGRATIONS_DIR", dir)
-		t.Setenv("MIGRATION_LOCK_TIMEOUT", "2s")
-		t.Setenv("MIGRATION_STATEMENT_TIMEOUT", "10s")
-		cfg, err := config.LoadMigration()
-		if err != nil {
-			t.Fatal(err)
-		}
-		cfg.Oracle.PoolMax = 4
-		pool, err := database.NewOraclePool(cfg.Oracle)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { pool.Close() })
 		return pool, dir
 	}
 
@@ -301,7 +251,7 @@ INSERT INTO migration_probe VALUES ('a;/''b')
 		}
 	})
 
-	t.Run("Python processor and dashboard API", func(t *testing.T) {
+	t.Run("Python processor and dashboard repository", func(t *testing.T) {
 		newSchema(t)
 		requireCLI(t, ctx, "up", 0, "APPLIED")
 		python := os.Getenv("MIGRATION_TEST_PYTHON")
@@ -342,17 +292,88 @@ finally:
 		httpHandler := router.NewDashboard(handler.NewDashboard(service.NewDashboard(
 			repository.NewDashboard(pool), func(ctx context.Context) error { return database.CheckReady(ctx, pool) },
 			cfg.Oracle.QueryTimeout,
-		)), nil)
-		for path, want := range map[string]string{
-			"/api/health": `"status":"ok"`, "/api/logs": "processor persisted this row",
+		)), nil, nil, cfg.Auth)
+		for _, tc := range []struct {
+			path, want string
+			status     int
+		}{
+			{"/api/health", `"status":"ok"`, 200},
+			{"/api/logs", `"code":"FORBIDDEN"`, 403},
 		} {
 			out := httptest.NewRecorder()
-			httpHandler.ServeHTTP(out, httptest.NewRequest("GET", path, nil))
-			if out.Code != 200 || strings.Count(out.Body.String(), want) != 1 {
-				t.Fatalf("%s: got %d %s", path, out.Code, out.Body)
+			httpHandler.ServeHTTP(out, httptest.NewRequest("GET", tc.path, nil))
+			if out.Code != tc.status || strings.Count(out.Body.String(), tc.want) != 1 {
+				t.Fatalf("%s: got %d %s", tc.path, out.Code, out.Body)
 			}
 		}
+		logs, err := repository.NewDashboard(pool).Logs(ctx, 10)
+		if err != nil || len(logs) != 1 || logs[0].Message.String != "processor persisted this row" {
+			t.Fatalf("processor log query: %d rows (%v)", len(logs), err)
+		}
+
 	})
+}
+
+func oracleTestAdmin(t *testing.T, ctx context.Context) *sql.DB {
+	t.Helper()
+	adminPassword := os.Getenv("MIGRATION_TEST_SYS_PASSWORD")
+	endpoint := os.Getenv("ORACLE_CONNECT_STRING")
+	if adminPassword == "" || endpoint == "" {
+		t.Fatal("set MIGRATION_TEST_SYS_PASSWORD and ORACLE_CONNECT_STRING for an isolated test PDB")
+	}
+	admin, err := database.NewOraclePool(config.Oracle{
+		User: "SYS", Password: adminPassword, ConnectString: endpoint, PoolMax: 1,
+		ConnectTimeout: 10 * time.Second, QueryTimeout: 20 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Close() })
+	var pdb string
+	if err := admin.QueryRowContext(ctx, `SELECT SYS_CONTEXT('USERENV', 'CON_NAME') FROM dual`).Scan(&pdb); err != nil {
+		t.Fatal(dbProblem("connect to test PDB as SYS", err))
+	}
+	if pdb == "CDB$ROOT" || pdb == "PDB$SEED" {
+		t.Fatal("connect to a writable test PDB")
+	}
+	return admin
+}
+
+func createOracleTestSchema(t *testing.T, ctx context.Context, admin *sql.DB) (*sql.DB, config.Oracle) {
+	t.Helper()
+	// Only generated ASCII hex occurs in these test-only Oracle identifiers and passwords.
+	var entropy [16]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		t.Fatal(err)
+	}
+	user := fmt.Sprintf("SNT_M_%X", entropy[:7])
+	password := fmt.Sprintf("TestA1_%x", entropy[7:])
+	execOracle(t, ctx, admin, fmt.Sprintf(`CREATE USER %s IDENTIFIED BY "%s" DEFAULT TABLESPACE SENTINEL_DATA QUOTA 20M ON SENTINEL_DATA`,
+		user, password))
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if _, err := admin.ExecContext(cleanup, "DROP USER "+user+" CASCADE"); err != nil {
+			t.Error(dbProblem("drop test schema", err))
+		}
+	})
+	execOracle(t, ctx, admin, "GRANT CREATE SESSION, CREATE TABLE TO "+user)
+	execOracle(t, ctx, admin, "GRANT EXECUTE ON SYS.DBMS_LOCK TO "+user)
+	t.Setenv("ORACLE_USER", user)
+	t.Setenv("ORACLE_APP_PASSWORD", password)
+	t.Setenv("MIGRATION_LOCK_TIMEOUT", "2s")
+	t.Setenv("MIGRATION_STATEMENT_TIMEOUT", "10s")
+	cfg, err := config.LoadAPIOracle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.PoolMax = 4
+	pool, err := database.NewOraclePool(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	return pool, cfg
 }
 
 func requireCLI(t *testing.T, ctx context.Context, command string, code int, contains string) {
@@ -366,9 +387,9 @@ func requireCLI(t *testing.T, ctx context.Context, command string, code int, con
 
 func execOracle(t *testing.T, ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, query string) {
+}, query string, args ...any) {
 	t.Helper()
-	if _, err := db.ExecContext(ctx, query); err != nil {
+	if _, err := db.ExecContext(ctx, query, args...); err != nil {
 		t.Fatal(dbProblem("execute test SQL", err))
 	}
 }
