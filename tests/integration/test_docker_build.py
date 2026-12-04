@@ -51,3 +51,20 @@ class TestDockerfile:
     def test_has_workdir(self, service, expected_port):
         content = self._read_dockerfile(service)
         assert re.search(r"^WORKDIR\s+", content, re.MULTILINE), f"{service}: missing WORKDIR"
+
+
+
+def test_dashboard_build_has_a_go_only_runtime():
+    with open(os.path.join(REPO_ROOT, "dashboard", "Dockerfile")) as f:
+        frontend, api, runtime = re.split(r"^FROM\s+", f.read(), flags=re.MULTILINE)[1:]
+
+    assert frontend.startswith("node:")
+    assert "RUN npm ci" in frontend
+    assert "RUN npm run build" in frontend
+    assert api.startswith("golang:")
+    assert "CGO_ENABLED=0 go build" in api
+    assert "./cmd/api" in api
+    assert runtime.startswith("alpine:")
+    assert "COPY --from=api" in runtime
+    assert "COPY --from=frontend /app/dist" in runtime
+    assert 'CMD ["/app/dashboard-api"]' in runtime

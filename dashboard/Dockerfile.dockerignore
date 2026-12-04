@@ -1,0 +1,12 @@
+**
+!backend/go.mod
+!backend/go.sum
+!backend/cmd/api/main.go
+!backend/internal/**/*.go
+backend/internal/**/*_test.go
+!dashboard/package.json
+!dashboard/package-lock.json
+!dashboard/index.html
+!dashboard/vite.config.js
+!dashboard/src/**
+!dashboard/public/**

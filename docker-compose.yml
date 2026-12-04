@@ -45,7 +45,7 @@ services:
       ORACLE_APP_USER: ${ORACLE_USER:-sentinel_app}
       ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:?set ORACLE_APP_PASSWORD in the ignored .env file}
     healthcheck:
-      test: ["CMD-SHELL", "printf 'WHENEVER SQLERROR EXIT SQL.SQLCODE\\nSELECT 1 FROM sentinel_app.logs WHERE 1 = 0;\\nEXIT\\n' | sqlplus -L -s sentinel_app/\"$$ORACLE_APP_PASSWORD\"@//localhost:1521/FREEPDB1 >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "printf 'WHENEVER SQLERROR EXIT SQL.SQLCODE\\nSELECT 1 FROM logs WHERE 1 = 0;\\nEXIT\\n' | sqlplus -L -s \"$$ORACLE_APP_USER\"/\"$$ORACLE_APP_PASSWORD\"@//localhost:1521/FREEPDB1 >/dev/null 2>&1 || exit 1"]
       interval: 15s
       timeout: 10s
       retries: 20
@@ -132,7 +132,8 @@ services:
 
   dashboard:
     build:
-      context: ./dashboard
+      context: .
+      dockerfile: dashboard/Dockerfile
     ports: ["3001:3001"]
     environment:
       ORACLE_USER: ${ORACLE_USER:-sentinel_app}
@@ -140,6 +141,9 @@ services:
       ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
       ORACLE_POOL_MIN: ${ORACLE_POOL_MIN:-1}
       ORACLE_POOL_MAX: ${ORACLE_POOL_MAX:-4}
+      ORACLE_IDLE_TIMEOUT: ${ORACLE_IDLE_TIMEOUT:-60s}
+      ORACLE_CONNECT_TIMEOUT: ${ORACLE_CONNECT_TIMEOUT:-10s}
+      ORACLE_QUERY_TIMEOUT: ${ORACLE_QUERY_TIMEOUT:-10s}
     depends_on:
       oracle:
         condition: service_healthy
