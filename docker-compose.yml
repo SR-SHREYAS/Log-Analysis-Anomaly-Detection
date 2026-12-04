@@ -45,7 +45,7 @@ services:
       ORACLE_APP_USER: ${ORACLE_USER:-sentinel_app}
       ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:?set ORACLE_APP_PASSWORD in the ignored .env file}
     healthcheck:
-      test: ["CMD-SHELL", "printf 'WHENEVER SQLERROR EXIT SQL.SQLCODE\\nSELECT 1 FROM sentinel_app.logs WHERE 1 = 0;\\nEXIT\\n' | sqlplus -L -s sentinel_app/\"$$ORACLE_APP_PASSWORD\"@//localhost:1521/FREEPDB1 >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "printf 'WHENEVER SQLERROR EXIT SQL.SQLCODE\\n%s\\nEXIT\\n' \"SELECT 1 / COUNT(*) FROM user_tab_privs_recd WHERE owner = 'SYS' AND table_name = 'DBMS_LOCK' AND privilege = 'EXECUTE';\" | sqlplus -L -s \"$$ORACLE_APP_USER\"/\"$$ORACLE_APP_PASSWORD\"@//localhost:1521/FREEPDB1 >/dev/null 2>&1 || exit 1"]
       interval: 15s
       timeout: 10s
       retries: 20
@@ -55,6 +55,23 @@ services:
       # :Z gives the Oracle container access on Fedora SELinux hosts.
       - ./db/init:/opt/oracle/scripts/startup:ro,Z
     restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.migrate
+    environment:
+      ORACLE_USER: ${ORACLE_USER:-sentinel_app}
+      ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:?set ORACLE_APP_PASSWORD in the ignored .env file}
+      ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
+      ORACLE_CONNECT_TIMEOUT: ${ORACLE_CONNECT_TIMEOUT:-10s}
+      MIGRATIONS_DIR: /app/migrations
+      MIGRATION_LOCK_TIMEOUT: ${MIGRATION_LOCK_TIMEOUT:-30s}
+      MIGRATION_STATEMENT_TIMEOUT: ${MIGRATION_STATEMENT_TIMEOUT:-60s}
+    depends_on:
+      oracle:
+        condition: service_healthy
+    command: ["up"]
 
   prometheus:
     image: prom/prometheus
@@ -78,7 +95,8 @@ services:
   # -----------------------------------------------------------
   ingestion-service:
     build:
-      context: ./ingestion-service
+      context: ./backend
+      dockerfile: Dockerfile
     ports: ["8080:8080"]
     environment:
       KAFKA_BROKER: kafka:9092
@@ -110,8 +128,8 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
-      oracle:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       ollama:
         condition: service_healthy
     restart: unless-stopped
@@ -131,17 +149,35 @@ services:
 
   dashboard:
     build:
-      context: ./dashboard
-    ports: ["3001:3001"]
+      context: .
+      dockerfile: dashboard/Dockerfile
+    ports: ["127.0.0.1:3001:3001"]
     environment:
       ORACLE_USER: ${ORACLE_USER:-sentinel_app}
       ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:?set ORACLE_APP_PASSWORD in the ignored .env file}
       ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
       ORACLE_POOL_MIN: ${ORACLE_POOL_MIN:-1}
       ORACLE_POOL_MAX: ${ORACLE_POOL_MAX:-4}
+      ORACLE_IDLE_TIMEOUT: ${ORACLE_IDLE_TIMEOUT:-60s}
+      ORACLE_CONNECT_TIMEOUT: ${ORACLE_CONNECT_TIMEOUT:-10s}
+      ORACLE_QUERY_TIMEOUT: ${ORACLE_QUERY_TIMEOUT:-10s}
+      # The loopback-only Compose dashboard uses local HTTP.
+      AUTH_REGISTRATION_ENABLED: "${AUTH_REGISTRATION_ENABLED:-false}"
+      AUTH_SESSION_TTL: "${AUTH_SESSION_TTL:-168h}"
+      AUTH_COOKIE_SECURE: "${AUTH_COOKIE_SECURE:-false}"
+      AUTH_ALLOWED_ORIGINS: "${AUTH_ALLOWED_ORIGINS:-http://localhost:3001,http://localhost:5173}"
+      AUTH_ALLOW_LEGACY_LOG_ACCESS: "${AUTH_ALLOW_LEGACY_LOG_ACCESS:-false}"
+      AUTH_SESSION_TOUCH_INTERVAL: "${AUTH_SESSION_TOUCH_INTERVAL:-5m}"
+      AUTH_HASH_MAX_CONCURRENCY: "${AUTH_HASH_MAX_CONCURRENCY:-2}"
+      AUTH_LOGIN_IP_ATTEMPTS: "${AUTH_LOGIN_IP_ATTEMPTS:-10}"
+      AUTH_LOGIN_IP_WINDOW: "${AUTH_LOGIN_IP_WINDOW:-1m}"
+      AUTH_LOGIN_ACCOUNT_ATTEMPTS: "${AUTH_LOGIN_ACCOUNT_ATTEMPTS:-5}"
+      AUTH_LOGIN_ACCOUNT_WINDOW: "${AUTH_LOGIN_ACCOUNT_WINDOW:-1m}"
+      AUTH_REGISTRATION_IP_ATTEMPTS: "${AUTH_REGISTRATION_IP_ATTEMPTS:-5}"
+      AUTH_REGISTRATION_IP_WINDOW: "${AUTH_REGISTRATION_IP_WINDOW:-10m}"
     depends_on:
-      oracle:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
