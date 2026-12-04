@@ -24,11 +24,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: backend/go.sum
       - name: go vet
-        working-directory: ingestion-service
+        working-directory: backend
         run: go vet ./...
       - name: gofmt check
-        working-directory: ingestion-service
+        working-directory: backend
         run: |
           if [ -n "$(gofmt -s -d .)" ]; then
             gofmt -s -d .
@@ -72,7 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: ingestion-service
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
 
@@ -80,6 +81,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: backend/go.sum
 
       - name: Download dependencies
         run: go mod download
@@ -91,7 +93,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: go-coverage
-          path: ingestion-service/coverage.out
+          path: backend/coverage.out
 
   test-python:
     name: Test Processing Service (Python)
@@ -164,7 +166,7 @@ jobs:
     strategy:
       matrix:
         service:
-          - { name: ingestion-service, context: ./ingestion-service, health_port: 8080, health_path: /healthz }
+          - { name: ingestion-service, context: ./backend, health_port: 8080, health_path: /healthz }
           - { name: processing-service, context: ./processing-service, health_port: 8002, health_path: /healthz }
           - { name: dashboard, context: ./dashboard, health_port: 3001, health_path: /api/health }
     steps:

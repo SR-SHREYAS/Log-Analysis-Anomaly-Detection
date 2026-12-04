@@ -21,11 +21,11 @@ CLAUDE.md
 .claude/
 
 # Go / Ingestion
-ingestion-service/bin/
-ingestion-service/tmp/
-ingestion-service/ingestion-server
-ingestion-service/ingestion_server.exe
-ingestion-service/ingestion-service
+backend/bin/
+backend/tmp/
+backend/ingestion-server
+backend/ingestion_server.exe
+backend/ingestion
 
 # Python / Processing
 processing-service/venv/

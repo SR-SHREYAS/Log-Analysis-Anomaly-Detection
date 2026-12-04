@@ -78,7 +78,8 @@ services:
   # -----------------------------------------------------------
   ingestion-service:
     build:
-      context: ./ingestion-service
+      context: ./backend
+      dockerfile: Dockerfile
     ports: ["8080:8080"]
     environment:
       KAFKA_BROKER: kafka:9092

@@ -13,7 +13,7 @@ import pytest
 REPO_ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 
 SERVICES = [
-    ("ingestion-service", 8080),
+    ("backend", 8080),
     ("processing-service", 8001),
     ("dashboard", 3001),
 ]

@@ -67,7 +67,7 @@ python3 scripts/demo.py
 ## Checks
 
 ```bash
-cd ingestion-service && go test -race ./...
+cd backend && go test -race ./...
 cd ../processing-service && python -m pytest -q
 cd ../dashboard && npm ci && npm run lint && npm test && npm run build
 cd .. && docker --context desktop-linux compose config --quiet
@@ -83,7 +83,9 @@ builds; it does not publish images or deploy infrastructure.
 .github/workflows/ci.yml       Essential validation workflow
 dashboard/                     React UI and Express Oracle API
 db/init/01_schema.sh           Oracle initialization
-ingestion-service/             Go HTTP-to-Kafka service
+backend/                       Go HTTP-to-Kafka service
+  cmd/ingestion/                Service entry point
+  internal/                     Ingestion implementation
 monitoring/                    Prometheus and Grafana provisioning
 processing-service/            Kafka-to-Oracle analysis service
 scripts/demo.py                Ingestion demonstration

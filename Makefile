@@ -17,11 +17,11 @@ status:
 	$(COMPOSE) ps
 
 test:
-	cd ingestion-service && go test -v -race -cover ./...
+	cd backend && go test -v -race -cover ./...
 	cd processing-service && python3 -m pytest test_processor.py -v
 	cd dashboard && npm ci && npm run build
 
 lint:
-	cd ingestion-service && gofmt -l . && go vet ./...
+	cd backend && gofmt -l . && go vet ./...
 	cd processing-service && ruff check .
 	cd dashboard && npm run lint

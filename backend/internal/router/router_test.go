@@ -1,4 +1,4 @@
-package main
+package router_test
 
 import (
 	"context"
@@ -12,43 +12,36 @@ import (
 	"testing"
 	"time"
 
-	"github.com/segmentio/kafka-go"
+	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus"
+	kafkago "github.com/segmentio/kafka-go"
+
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/config"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/dto"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/handler"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/kafka"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/observability"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/router"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/service"
 )
 
-// mockWriter implements logWriter for testing without a real Kafka broker.
+// mockWriter lets router tests observe Kafka messages without a broker.
 type mockWriter struct {
 	mu         sync.Mutex
-	writeErr   error
 	pingErr    error
-	closeErr   error
 	writeCount int
-	gotMsgs    []kafka.Message
+	gotMsgs    []kafkago.Message
 	onWrite    func()
 }
 
-func (m *mockWriter) WriteMessages(ctx context.Context, msgs ...kafka.Message) error {
+func (m *mockWriter) WriteMessages(_ context.Context, msgs ...kafkago.Message) error {
 	m.mu.Lock()
 	m.writeCount++
-	writeErr := m.writeErr
-	onWrite := m.onWrite
-	if len(msgs) > 0 {
-		m.gotMsgs = append(m.gotMsgs, msgs...)
-	}
+	m.gotMsgs = append(m.gotMsgs, msgs...)
 	m.mu.Unlock()
 
-	if onWrite != nil {
-		onWrite()
-	}
-
-	if writeErr != nil {
-		if errors.Is(writeErr, context.DeadlineExceeded) {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			default:
-			}
-		}
-		return writeErr
+	if m.onWrite != nil {
+		m.onWrite()
 	}
 	return nil
 }
@@ -60,9 +53,7 @@ func (m *mockWriter) Ping(ctx context.Context) error {
 }
 
 func (m *mockWriter) Close() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.closeErr
+	return nil
 }
 
 func (m *mockWriter) getWriteCount() int {
@@ -71,25 +62,42 @@ func (m *mockWriter) getWriteCount() int {
 	return m.writeCount
 }
 
-func (m *mockWriter) getMsgs() []kafka.Message {
+func (m *mockWriter) getMsgs() []kafkago.Message {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	dst := make([]kafka.Message, len(m.gotMsgs))
+	dst := make([]kafkago.Message, len(m.gotMsgs))
 	copy(dst, m.gotMsgs)
 	return dst
 }
 
+func newTestRouter(t *testing.T, writer *mockWriter) (*gin.Engine, *service.Ingestion) {
+	t.Helper()
+	cfg := config.Load()
+	registry := prometheus.NewRegistry()
+	metrics := observability.New(registry, registry)
+	var publisher service.Publisher
+	if writer != nil {
+		publisher = kafka.NewPublisher(writer, nil, metrics)
+	}
+	ingestion := service.New(publisher, cfg.QueueCapacity, cfg.WorkerCount)
+	t.Cleanup(func() {
+		if err := ingestion.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	return router.New(handler.New(ingestion, config.MaxBodySize), metrics.Handler()), ingestion
+}
+
 func TestHandleIngest_Success(t *testing.T) {
 	mw := &mockWriter{}
-	srv := NewServer(mw)
-	defer srv.Shutdown(context.Background())
+	engine, _ := newTestRouter(t, mw)
 
 	body := `{"service":"test-svc","level":"info","message":"hello world"}`
 	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	srv.router.ServeHTTP(rec, req)
+	engine.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("expected 202 Accepted, got %d — body: %s", rec.Code, rec.Body.String())
@@ -106,15 +114,14 @@ func TestHandleIngest_Success(t *testing.T) {
 
 func TestHandleIngest_InvalidJSON(t *testing.T) {
 	mw := &mockWriter{}
-	srv := NewServer(mw)
-	defer srv.Shutdown(context.Background())
+	engine, _ := newTestRouter(t, mw)
 
 	body := `not json at all`
 	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	srv.router.ServeHTTP(rec, req)
+	engine.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d", rec.Code)
@@ -123,15 +130,14 @@ func TestHandleIngest_InvalidJSON(t *testing.T) {
 
 func TestHandleIngest_MissingService(t *testing.T) {
 	mw := &mockWriter{}
-	srv := NewServer(mw)
-	defer srv.Shutdown(context.Background())
+	engine, _ := newTestRouter(t, mw)
 
 	body := `{"level":"info","message":"hello"}`
 	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	srv.router.ServeHTTP(rec, req)
+	engine.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d", rec.Code)
@@ -146,15 +152,14 @@ func TestHandleIngest_MissingService(t *testing.T) {
 
 func TestHandleIngest_MissingLevel(t *testing.T) {
 	mw := &mockWriter{}
-	srv := NewServer(mw)
-	defer srv.Shutdown(context.Background())
+	engine, _ := newTestRouter(t, mw)
 
 	body := `{"service":"test-svc","message":"hello"}`
 	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	srv.router.ServeHTTP(rec, req)
+	engine.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d", rec.Code)
@@ -173,17 +178,16 @@ func TestHandleIngest_RejectsMetadataTooLargeForOracle(t *testing.T) {
 		field string
 		value string
 	}{
-		{"service", "service", strings.Repeat("s", maxServiceLength+1)},
-		{"level", "level", strings.Repeat("l", maxLevelLength+1)},
-		{"trace ID", "trace_id", strings.Repeat("t", maxTraceIDLength+1)},
-		{"host", "host", strings.Repeat("h", maxHostLength+1)},
+		{"service", "service", strings.Repeat("s", 255+1)},
+		{"level", "level", strings.Repeat("l", 64+1)},
+		{"trace ID", "trace_id", strings.Repeat("t", 512+1)},
+		{"host", "host", strings.Repeat("h", 255+1)},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mw := &mockWriter{}
-			srv := NewServer(mw)
-			defer srv.Shutdown(context.Background())
+			engine, _ := newTestRouter(t, mw)
 
 			body := fmt.Sprintf(
 				`{"service":"test-svc","level":"info","message":"hello","%s":"%s"}`,
@@ -200,7 +204,7 @@ func TestHandleIngest_RejectsMetadataTooLargeForOracle(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
-			srv.router.ServeHTTP(rec, req)
+			engine.ServeHTTP(rec, req)
 
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
@@ -222,11 +226,8 @@ func TestHandleIngest_QueueFull_429(t *testing.T) {
 			<-blockCh
 		},
 	}
-	srv := NewServer(blockingWriter)
-	defer func() {
-		close(blockCh)
-		srv.Shutdown(context.Background())
-	}()
+	engine, _ := newTestRouter(t, blockingWriter)
+	defer close(blockCh)
 
 	body := `{"service":"test-svc","level":"info","message":"hello"}`
 
@@ -234,7 +235,7 @@ func TestHandleIngest_QueueFull_429(t *testing.T) {
 	req1 := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
 	req1.Header.Set("Content-Type", "application/json")
 	rec1 := httptest.NewRecorder()
-	srv.router.ServeHTTP(rec1, req1)
+	engine.ServeHTTP(rec1, req1)
 	if rec1.Code != http.StatusAccepted {
 		t.Fatalf("expected 202 on req1, got %d", rec1.Code)
 	}
@@ -251,7 +252,7 @@ func TestHandleIngest_QueueFull_429(t *testing.T) {
 	req2 := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
 	req2.Header.Set("Content-Type", "application/json")
 	rec2 := httptest.NewRecorder()
-	srv.router.ServeHTTP(rec2, req2)
+	engine.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusAccepted {
 		t.Fatalf("expected 202 on req2 (queue slot 1), got %d", rec2.Code)
 	}
@@ -260,7 +261,7 @@ func TestHandleIngest_QueueFull_429(t *testing.T) {
 	req3 := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
 	req3.Header.Set("Content-Type", "application/json")
 	rec3 := httptest.NewRecorder()
-	srv.router.ServeHTTP(rec3, req3)
+	engine.ServeHTTP(rec3, req3)
 
 	if rec3.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 Too Many Requests on full queue, got %d", rec3.Code)
@@ -275,14 +276,13 @@ func TestHandleIngest_QueueFull_429(t *testing.T) {
 
 func TestHandleIngest_RejectsWhenKafkaUnavailable(t *testing.T) {
 	mw := &mockWriter{pingErr: errors.New("broker unavailable")}
-	srv := NewServer(mw)
-	defer srv.Shutdown(context.Background())
+	engine, _ := newTestRouter(t, mw)
 
 	body := `{"service":"test-svc","level":"info","message":"hello"}`
 	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	srv.router.ServeHTTP(rec, req)
+	engine.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503, got %d: %s", rec.Code, rec.Body.String())
@@ -292,43 +292,22 @@ func TestHandleIngest_RejectsWhenKafkaUnavailable(t *testing.T) {
 	}
 }
 
-func TestWorkerCountConfigValidation(t *testing.T) {
-	tests := []struct {
-		envVal   string
-		expected int
-	}{
-		{"0", defaultWorkerCount},
-		{"-1", defaultWorkerCount},
-		{"invalid", defaultWorkerCount},
-		{"2", 2},
-	}
-
-	for _, tt := range tests {
-		t.Setenv("INGEST_WORKERS", tt.envVal)
-		count := getWorkerCount()
-		if count != tt.expected {
-			t.Errorf("INGEST_WORKERS=%q: expected worker count %d, got %d", tt.envVal, tt.expected, count)
-		}
-	}
-}
-
 func TestAsyncIngestion_EndToEnd(t *testing.T) {
 	mw := &mockWriter{}
-	srv := NewServer(mw)
-	defer srv.Shutdown(context.Background())
+	engine, _ := newTestRouter(t, mw)
 
 	body := `{"service":"e2e-svc","level":"warn","message":"end to end test"}`
 	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	srv.router.ServeHTTP(rec, req)
+	engine.ServeHTTP(rec, req)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("expected 202 Accepted, got %d", rec.Code)
 	}
 
 	// Wait deterministically for worker loop to process item
-	var msg kafka.Message
+	var msg kafkago.Message
 	for i := 0; i < 50; i++ {
 		msgs := mw.getMsgs()
 		if len(msgs) > 0 {
@@ -346,100 +325,17 @@ func TestAsyncIngestion_EndToEnd(t *testing.T) {
 	}
 }
 
-func TestWorker_RetryExhaustion_DLQSuccess(t *testing.T) {
-	mainWriter := &mockWriter{writeErr: errors.New("kafka connection failure")}
-	dlqWriter := &mockWriter{}
-
-	srv := NewServer(mainWriter, dlqWriter)
-
-	var delays []time.Duration
-	var delaysMu sync.Mutex
-	srv.sleepFn = func(d time.Duration) {
-		delaysMu.Lock()
-		delays = append(delays, d)
-		delaysMu.Unlock()
-	}
-
-	job := LogJob{
-		Entry: LogEntry{Service: "test-svc", Level: "error", Message: "broker down", Timestamp: 1000},
-		Raw:   []byte(`{"service":"test-svc","level":"error","message":"broker down"}`),
-	}
-
-	srv.processJob(job)
-
-	// Verify total 4 attempts on main writer (1 initial + 3 retries)
-	if mainWriter.getWriteCount() != 4 {
-		t.Errorf("expected 4 total write attempts (1 initial + 3 retries), got %d", mainWriter.getWriteCount())
-	}
-
-	// Verify backoff delays: 100ms, 200ms, 400ms
-	delaysMu.Lock()
-	defer delaysMu.Unlock()
-	expectedDelays := []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond}
-	if len(delays) != len(expectedDelays) {
-		t.Fatalf("expected %d backoff delays, got %d", len(expectedDelays), len(delays))
-	}
-	for i, d := range delays {
-		if d != expectedDelays[i] {
-			t.Errorf("delay %d: expected %v, got %v", i, expectedDelays[i], d)
-		}
-	}
-
-	// Verify DLQ write succeeded
-	dlqMsgs := dlqWriter.getMsgs()
-	if len(dlqMsgs) != 1 {
-		t.Fatalf("expected 1 message in DLQ, got %d", len(dlqMsgs))
-	}
-	if string(dlqMsgs[0].Key) != "test-svc" {
-		t.Errorf("expected DLQ key 'test-svc', got %q", string(dlqMsgs[0].Key))
-	}
-
-	var payload DLQPayload
-	if err := json.Unmarshal(dlqMsgs[0].Value, &payload); err != nil {
-		t.Fatalf("failed to unmarshal DLQ payload: %v", err)
-	}
-	if payload.RetryCount != 3 {
-		t.Errorf("expected DLQ retry_count 3, got %d", payload.RetryCount)
-	}
-	if payload.OriginalTopic != "raw-logs" {
-		t.Errorf("expected original_topic 'raw-logs', got %q", payload.OriginalTopic)
-	}
-}
-
-func TestWorker_DLQFailureHandled(t *testing.T) {
-	mainWriter := &mockWriter{writeErr: errors.New("kafka down")}
-	dlqWriter := &mockWriter{writeErr: errors.New("dlq broker also down")}
-
-	srv := NewServer(mainWriter, dlqWriter)
-	srv.sleepFn = func(d time.Duration) {}
-
-	job := LogJob{
-		Entry: LogEntry{Service: "test-svc", Level: "error", Message: "unreachable"},
-		Raw:   []byte(`{"service":"test-svc","level":"error","message":"unreachable"}`),
-	}
-
-	srv.processJob(job)
-
-	if mainWriter.getWriteCount() != 4 {
-		t.Errorf("expected 4 main writer attempts, got %d", mainWriter.getWriteCount())
-	}
-	if dlqWriter.getWriteCount() != 1 {
-		t.Errorf("expected 1 DLQ write attempt, got %d", dlqWriter.getWriteCount())
-	}
-}
-
 func TestHandleIngest_RequestBodyTooLarge(t *testing.T) {
 	mw := &mockWriter{}
-	srv := NewServer(mw)
-	defer srv.Shutdown(context.Background())
+	engine, _ := newTestRouter(t, mw)
 
-	largeMsg := strings.Repeat("x", defaultMaxBodySize+1024)
+	largeMsg := strings.Repeat("x", (1<<20)+1024)
 	body := fmt.Sprintf(`{"service":"test-svc","level":"info","message":"%s"}`, largeMsg)
 	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	srv.router.ServeHTTP(rec, req)
+	engine.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("expected 413, got %d — body length: %d", rec.Code, len(body))
@@ -448,13 +344,12 @@ func TestHandleIngest_RequestBodyTooLarge(t *testing.T) {
 
 func TestHealthz_Healthy(t *testing.T) {
 	mw := &mockWriter{}
-	srv := NewServer(mw)
-	defer srv.Shutdown(context.Background())
+	engine, _ := newTestRouter(t, mw)
 
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 
-	srv.router.ServeHTTP(rec, req)
+	engine.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -471,13 +366,12 @@ func TestHealthz_Healthy(t *testing.T) {
 
 func TestHealthz_Unhealthy(t *testing.T) {
 	mw := &mockWriter{pingErr: errors.New("broker unavailable")}
-	srv := NewServer(mw)
-	defer srv.Shutdown(context.Background())
+	engine, _ := newTestRouter(t, mw)
 
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 
-	srv.router.ServeHTTP(rec, req)
+	engine.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503, got %d", rec.Code)
@@ -485,13 +379,12 @@ func TestHealthz_Unhealthy(t *testing.T) {
 }
 
 func TestHealthz_NilWriter(t *testing.T) {
-	srv := NewServer(nil)
-	defer srv.Shutdown(context.Background())
+	engine, _ := newTestRouter(t, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 
-	srv.router.ServeHTTP(rec, req)
+	engine.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503, got %d", rec.Code)
@@ -500,20 +393,19 @@ func TestHealthz_NilWriter(t *testing.T) {
 
 func TestTimestampAutoFill(t *testing.T) {
 	mw := &mockWriter{}
-	srv := NewServer(mw)
-	defer srv.Shutdown(context.Background())
+	engine, _ := newTestRouter(t, mw)
 
 	body := `{"service":"test-svc","level":"info","message":"no timestamp"}`
 	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	srv.router.ServeHTTP(rec, req)
+	engine.ServeHTTP(rec, req)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("expected 202, got %d", rec.Code)
 	}
 
-	var msg kafka.Message
+	var msg kafkago.Message
 	for i := 0; i < 50; i++ {
 		msgs := mw.getMsgs()
 		if len(msgs) > 0 {
@@ -527,7 +419,7 @@ func TestTimestampAutoFill(t *testing.T) {
 		t.Fatalf("expected key 'test-svc', got %q", string(msg.Key))
 	}
 
-	var entry LogEntry
+	var entry dto.LogEntry
 	if err := json.Unmarshal(msg.Value, &entry); err != nil {
 		t.Fatalf("failed to unmarshal message: %v", err)
 	}
@@ -538,10 +430,10 @@ func TestTimestampAutoFill(t *testing.T) {
 
 func TestShutdown_NoSendOnClosedChannel(t *testing.T) {
 	mw := &mockWriter{}
-	srv := NewServer(mw)
+	engine, ingestion := newTestRouter(t, mw)
 
 	// Shutdown server
-	if err := srv.Shutdown(context.Background()); err != nil {
+	if err := ingestion.Shutdown(context.Background()); err != nil {
 		t.Fatalf("unexpected error during shutdown: %v", err)
 	}
 
@@ -551,9 +443,38 @@ func TestShutdown_NoSendOnClosedChannel(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
-	srv.router.ServeHTTP(rec, req)
+	engine.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 Service Unavailable after shutdown, got %d", rec.Code)
+	}
+}
+
+func TestMetricsReportsPublishedLog(t *testing.T) {
+	engine, ingestion := newTestRouter(t, &mockWriter{})
+	body := `{"service":"metrics-svc","level":"warn","message":"published"}`
+	request := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", response.Code, response.Body.String())
+	}
+	if err := ingestion.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	response = httptest.NewRecorder()
+	engine.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", response.Code, response.Body.String())
+	}
+	for _, want := range []string{
+		`logs_ingested_total{level="warn",service="metrics-svc"} 1`,
+		`ingestion_duration_seconds_count{status="success"} 1`,
+	} {
+		if !strings.Contains(response.Body.String(), want+"\n") {
+			t.Errorf("expected metric %s in response:\n%s", want, response.Body.String())
+		}
 	}
 }
