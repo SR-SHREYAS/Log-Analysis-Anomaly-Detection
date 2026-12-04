@@ -20,6 +20,21 @@ const readinessSQL = "SELECT 1 FROM logs WHERE 1 = 0"
 var errConnectString = errors.New("invalid ORACLE_CONNECT_STRING")
 
 func OpenOracle(ctx context.Context, cfg config.Oracle) (*sql.DB, error) {
+	db, err := NewOraclePool(cfg)
+	if err != nil {
+		return nil, err
+	}
+	// Establish poolMin distinct sessions and check the schema before serving.
+	// database/sql can retire idle sessions and opens new ones on demand.
+	if err := warmOracle(ctx, db, cfg); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+// NewOraclePool configures Oracle connections without checking application schema readiness.
+func NewOraclePool(cfg config.Oracle) (*sql.DB, error) {
 	dsn, err := oracleDSN(cfg)
 	if err != nil {
 		return nil, err
@@ -30,12 +45,6 @@ func OpenOracle(ctx context.Context, cfg config.Oracle) (*sql.DB, error) {
 	db.SetMaxIdleConns(cfg.PoolMax)
 	db.SetConnMaxIdleTime(cfg.IdleTimeout)
 
-	// Establish poolMin distinct sessions and check the schema before serving.
-	// database/sql can retire idle sessions and opens new ones on demand.
-	if err := warmOracle(ctx, db, cfg); err != nil {
-		db.Close()
-		return nil, err
-	}
 	return db, nil
 }
 

@@ -32,27 +32,8 @@ func LoadAPI() (API, error) {
 		return API{}, errors.New("PORT must be a number from 1 to 65535")
 	}
 
-	password := os.Getenv("ORACLE_APP_PASSWORD")
-	if password == "" {
-		return API{}, errors.New("ORACLE_APP_PASSWORD must be configured")
-	}
-
 	// Keep the existing pool settings and their base-10 parseInt semantics.
-	poolMin := oraclePoolSize("ORACLE_POOL_MIN", 1)
-	poolMax := oraclePoolSize("ORACLE_POOL_MAX", 4)
-	if poolMin > poolMax {
-		return API{}, errors.New("ORACLE_POOL_MIN must not exceed ORACLE_POOL_MAX")
-	}
-
-	idleTimeout, err := durationValue("ORACLE_IDLE_TIMEOUT", 60*time.Second)
-	if err != nil {
-		return API{}, err
-	}
-	connectTimeout, err := durationValue("ORACLE_CONNECT_TIMEOUT", 10*time.Second)
-	if err != nil {
-		return API{}, err
-	}
-	queryTimeout, err := durationValue("ORACLE_QUERY_TIMEOUT", 10*time.Second)
+	oracle, err := loadOracle(oraclePoolSize("ORACLE_POOL_MIN", 1), oraclePoolSize("ORACLE_POOL_MAX", 4))
 	if err != nil {
 		return API{}, err
 	}
@@ -60,16 +41,42 @@ func LoadAPI() (API, error) {
 	return API{
 		ListenAddr:  net.JoinHostPort("", strconv.FormatUint(port, 10)),
 		FrontendDir: stringValue("DASHBOARD_DIST_DIR", "../dashboard/dist"),
-		Oracle: Oracle{
-			User:           stringValue("ORACLE_USER", "sentinel_app"),
-			Password:       password,
-			ConnectString:  stringValue("ORACLE_CONNECT_STRING", "localhost:1521/FREEPDB1"),
-			PoolMin:        poolMin,
-			PoolMax:        poolMax,
-			IdleTimeout:    idleTimeout,
-			ConnectTimeout: connectTimeout,
-			QueryTimeout:   queryTimeout,
-		},
+		Oracle:      oracle,
+	}, nil
+}
+
+func loadOracle(poolMin, poolMax int) (Oracle, error) {
+	password := os.Getenv("ORACLE_APP_PASSWORD")
+	if password == "" {
+		return Oracle{}, errors.New("ORACLE_APP_PASSWORD must be configured")
+	}
+
+	if poolMin > poolMax {
+		return Oracle{}, errors.New("ORACLE_POOL_MIN must not exceed ORACLE_POOL_MAX")
+	}
+
+	idleTimeout, err := durationValue("ORACLE_IDLE_TIMEOUT", 60*time.Second)
+	if err != nil {
+		return Oracle{}, err
+	}
+	connectTimeout, err := durationValue("ORACLE_CONNECT_TIMEOUT", 10*time.Second)
+	if err != nil {
+		return Oracle{}, err
+	}
+	queryTimeout, err := durationValue("ORACLE_QUERY_TIMEOUT", 10*time.Second)
+	if err != nil {
+		return Oracle{}, err
+	}
+
+	return Oracle{
+		User:           stringValue("ORACLE_USER", "sentinel_app"),
+		Password:       password,
+		ConnectString:  stringValue("ORACLE_CONNECT_STRING", "localhost:1521/FREEPDB1"),
+		PoolMin:        poolMin,
+		PoolMax:        poolMax,
+		IdleTimeout:    idleTimeout,
+		ConnectTimeout: connectTimeout,
+		QueryTimeout:   queryTimeout,
 	}, nil
 }
 

@@ -34,9 +34,12 @@ docker compose exec ollama ollama pull llama3.2:1b
 docker compose ps
 ```
 
-The first Oracle start takes several minutes. The schema initializer at
-`db/init/01_schema.sh` is idempotent and creates the restricted application
-user, log table, replay-protection constraint, and dashboard index.
+The first Oracle start takes several minutes. Oracle bootstraps the application
+account, tablespace and grants. The one-shot `migrate` service then applies the
+versioned SQL files in `db/migrations/`. The dashboard and processor wait for
+it to exit successfully. On an existing volume, version 1 is recorded after
+the runner verifies the legacy history marker and `logs` schema. See the
+[Oracle migration guide](docs/database/migrations.md).
 
 | Service | Address |
 | --- | --- |
@@ -82,6 +85,7 @@ application settings from the ignored `.env` file. Use a shell-compatible
 
 ```bash
 docker compose up -d --wait oracle
+make migrate-up
 set -a
 . ./.env
 set +a
@@ -131,6 +135,10 @@ read-only integration check from `backend/`.
 RUN_ORACLE_INTEGRATION=1 go test -run TestDashboardRepositoryLiveOracle -v ./internal/repository
 ```
 
+Run `make migrate-status`, `make migrate-validate`, or `make migrate-version`
+to inspect migration state. The [Oracle migration guide](docs/database/migrations.md)
+includes the opt-in integration suite and recovery procedure.
+
 `make up`, `make status`, `make test`, and `make lint` offer the same focused
 development tasks. Set `DOCKER_CONTEXT=desktop-linux` with Make to select
 Docker Desktop explicitly. CI verifies linting, tests, Dockerfile structure, and image
@@ -141,10 +149,12 @@ builds; it does not publish images or deploy infrastructure.
 ```text
 .github/workflows/ci.yml       Essential validation workflow
 dashboard/                     React UI and dashboard Dockerfile
-db/init/01_schema.sh           Oracle initialization
+db/init/01_schema.sh           Oracle account and tablespace bootstrap
+db/migrations/                 Versioned application SQL
 backend/                       Shared Go module
   cmd/api/                      Dashboard API and frontend server
   cmd/ingestion/                Ingestion service entry point
+  cmd/migrate/                  Oracle migration CLI
   internal/                     Dashboard and ingestion implementation
 monitoring/                    Prometheus and Grafana provisioning
 processing-service/            Kafka-to-Oracle analysis service

@@ -1,4 +1,4 @@
-.PHONY: up status api frontend test lint help
+.PHONY: up status api frontend test lint help migrate-up migrate-status migrate-validate migrate-version
 
 DOCKER_CONTEXT ?=
 COMPOSE = docker $(if $(DOCKER_CONTEXT),--context $(DOCKER_CONTEXT)) compose
@@ -11,6 +11,7 @@ help:
 	@echo "make frontend — Run the Vite development server"
 	@echo "make test    — Run Go, Python, and React tests and build React"
 	@echo "make lint    — Run Go fmt/vet, Python ruff, React lint"
+	@echo "make migrate-{up,status,validate,version} — Run the Oracle migration CLI"
 
 up:
 	$(COMPOSE) up -d --build
@@ -33,3 +34,6 @@ lint:
 	cd backend && gofmt -l . && go vet ./...
 	cd processing-service && ruff check .
 	cd dashboard && npm run lint
+
+migrate-up migrate-status migrate-validate migrate-version:
+	$(COMPOSE) run --rm --build migrate $(@:migrate-%=%)

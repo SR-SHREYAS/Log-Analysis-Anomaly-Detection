@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.25-alpine AS builder
+
+WORKDIR /src
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
+COPY backend/cmd/migrate ./cmd/migrate
+COPY backend/internal ./internal
+RUN CGO_ENABLED=0 go build -o /out/migrate ./cmd/migrate
+
+FROM alpine:3.21
+
+WORKDIR /app
+COPY --from=builder /out/migrate /app/migrate
+COPY db/migrations/ /app/migrations/
+ENV MIGRATIONS_DIR=/app/migrations
+USER 65532:65532
+ENTRYPOINT ["/app/migrate"]
+CMD ["up"]

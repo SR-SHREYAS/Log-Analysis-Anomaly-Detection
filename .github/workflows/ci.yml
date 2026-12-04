@@ -1,6 +1,7 @@
 name: Log Analysis & Anomaly Detection System — CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -68,7 +69,7 @@ jobs:
       - run: npm run lint
 
   test-go:
-    name: Test Ingestion and Dashboard (Go)
+    name: Test Ingestion, Dashboard and Migrations (Go)
     needs: lint-go
     runs-on: ubuntu-latest
     defaults:
@@ -90,7 +91,7 @@ jobs:
         run: go test -v -race -coverprofile=coverage.out ./...
 
       - name: Build Go entry points
-        run: go build ./cmd/api ./cmd/ingestion
+        run: go build ./cmd/api ./cmd/ingestion ./cmd/migrate
 
       - name: Upload coverage
         uses: actions/upload-artifact@v4
@@ -121,6 +122,33 @@ jobs:
 
       - name: Run tests with coverage
         run: pytest test_processor.py -v --tb=short --cov=processor --cov-report=term
+
+  test-oracle-migrations:
+    name: Test Oracle migrations on a live database
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install -r processing-service/requirements.txt
+      - name: Start isolated Oracle and run the integration suite
+        env:
+          COMPOSE_PROJECT_NAME: sentinel-migration-ci-${{ github.run_id }}
+          ORACLE_CONNECT_STRING: 127.0.0.1:1521/FREEPDB1
+          RUN_ORACLE_MIGRATION_INTEGRATION: "1"
+        run: |
+          export ORACLE_DB_PASSWORD="OracleA1_$(openssl rand -hex 12)"
+          export ORACLE_APP_PASSWORD="OracleA1_$(openssl rand -hex 12)"
+          export MIGRATION_TEST_SYS_PASSWORD="$ORACLE_DB_PASSWORD"
+          docker compose up -d --wait --wait-timeout 600 oracle
+          go -C backend test -count=1 -v -run '^TestOracleMigrations$' ./internal/database/migration
 
   test-node:
     name: Test and Build React Dashboard
@@ -159,6 +187,13 @@ jobs:
       - name: Install test dependency
         run: pip install pytest
 
+      - name: Validate Compose and Oracle bootstrap
+        env:
+          ORACLE_DB_PASSWORD: ci-compose-validation
+          ORACLE_APP_PASSWORD: ci-compose-validation
+        run: |
+          docker compose config --quiet
+          bash -n db/init/01_schema.sh
       - name: Validate Dockerfiles
         run: pytest tests/integration/test_docker_build.py -v --tb=short
 
@@ -172,6 +207,7 @@ jobs:
           - { name: ingestion-service, context: ./backend, dockerfile: ./backend/Dockerfile }
           - { name: processing-service, context: ./processing-service, dockerfile: ./processing-service/Dockerfile }
           - { name: dashboard, context: ., dockerfile: ./dashboard/Dockerfile }
+          - { name: migrate, context: ., dockerfile: ./backend/Dockerfile.migrate }
     steps:
       - uses: actions/checkout@v4
 

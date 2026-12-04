@@ -68,7 +68,10 @@ coverage/
 # Locally retained legacy material, deliberately excluded from releases.
 /aws/
 /k8s/
-/docs/
+/docs/*
+!/docs/database/
+/docs/database/*
+!/docs/database/migrations.md
 /CHANGELOG.md
 /cliff.toml
 /CODE_OF_CONDUCT.md
