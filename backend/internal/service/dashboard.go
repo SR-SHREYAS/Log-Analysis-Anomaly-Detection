@@ -11,12 +11,14 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/google/uuid"
+
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/dto"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/model"
 )
 
 type dashboardLogRepository interface {
-	Logs(ctx context.Context, limit int) ([]model.DashboardLog, error)
+	Logs(ctx context.Context, organizationID uuid.UUID, limit int) ([]model.DashboardLog, error)
 }
 
 type Dashboard struct {
@@ -35,11 +37,11 @@ func (svc *Dashboard) CheckReady(ctx context.Context) error {
 	return svc.checkReady(ctx)
 }
 
-func (svc *Dashboard) Logs(ctx context.Context, size *string) ([]dto.DashboardLog, error) {
+func (svc *Dashboard) Logs(ctx context.Context, organizationID uuid.UUID, size *string) ([]dto.DashboardLog, error) {
 	ctx, cancel := context.WithTimeout(ctx, svc.timeout)
 	defer cancel()
 
-	rows, err := svc.logs.Logs(ctx, normalizeSize(size))
+	rows, err := svc.logs.Logs(ctx, organizationID, normalizeSize(size))
 	if err != nil {
 		return nil, err
 	}

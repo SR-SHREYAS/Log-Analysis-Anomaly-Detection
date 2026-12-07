@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/model"
 )
 
@@ -28,10 +30,10 @@ func TestNormalizeSize(t *testing.T) {
 	}
 }
 
-type logRepositoryFunc func(context.Context, int) ([]model.DashboardLog, error)
+type logRepositoryFunc func(context.Context, uuid.UUID, int) ([]model.DashboardLog, error)
 
-func (f logRepositoryFunc) Logs(ctx context.Context, limit int) ([]model.DashboardLog, error) {
-	return f(ctx, limit)
+func (f logRepositoryFunc) Logs(ctx context.Context, orgID uuid.UUID, limit int) ([]model.DashboardLog, error) {
+	return f(ctx, orgID, limit)
 }
 
 func TestDashboardPropagatesCancellationAndReadiness(t *testing.T) {
@@ -41,7 +43,7 @@ func TestDashboardPropagatesCancellationAndReadiness(t *testing.T) {
 		}
 		return ctx.Err()
 	}
-	repo := logRepositoryFunc(func(ctx context.Context, limit int) ([]model.DashboardLog, error) {
+	repo := logRepositoryFunc(func(ctx context.Context, _ uuid.UUID, limit int) ([]model.DashboardLog, error) {
 		if limit != 50 {
 			t.Errorf("default limit was %d", limit)
 		}
@@ -53,7 +55,7 @@ func TestDashboardPropagatesCancellationAndReadiness(t *testing.T) {
 	if err := svc.CheckReady(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("readiness error = %v", err)
 	}
-	if _, err := svc.Logs(ctx, nil); !errors.Is(err, context.Canceled) {
+	if _, err := svc.Logs(ctx, uuid.New(), nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("logs error = %v", err)
 	}
 }

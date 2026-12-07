@@ -20,12 +20,12 @@ const (
 	dashboardLogs   = "/api/logs"
 )
 
-func NewDashboard(h *handler.Dashboard, frontend *os.Root, authentication handler.AuthService, cfg config.Auth) http.Handler {
+func NewDashboard(h *handler.Dashboard, frontend *os.Root, authentication handler.AuthService, cfg config.Auth, organizations handler.OrganizationService) http.Handler {
 	r := gin.New()
 	_ = r.SetTrustedProxies(nil)
 	r.Use(gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, _ any) {
 		slog.Error("dashboard request panicked")
-		if c.Request.URL.Path == authPath || strings.HasPrefix(c.Request.URL.Path, authPath+"/") {
+		if versionedPath(c.Request.URL.Path) {
 			middleware.Abort(c, middleware.InternalError)
 			return
 		}
@@ -37,21 +37,21 @@ func NewDashboard(h *handler.Dashboard, frontend *os.Root, authentication handle
 	r.GET(dashboardHealth, h.Health)
 	r.HEAD(dashboardHealth, h.Health)
 	authenticate := registerAuth(r, authentication, cfg)
-	legacyAccess := authenticate
-	if !cfg.AllowLegacyLogAccess {
-		legacyAccess = func(c *gin.Context) { middleware.Abort(c, middleware.Forbidden) }
+	if organizations != nil {
+		registerOrganizations(r, h, organizations, authenticate, cfg)
 	}
-	r.GET(dashboardLogs, legacyAccess, h.Logs)
-	r.HEAD(dashboardLogs, legacyAccess, h.Logs)
+	removed := func(c *gin.Context) { middleware.Abort(c, middleware.LegacyEndpointRemoved) }
+	r.GET(dashboardLogs, removed)
+	r.HEAD(dashboardLogs, removed)
+	r.OPTIONS(dashboardLogs, removed)
 
 	options := func(c *gin.Context) {
 		c.Header("Allow", "GET,HEAD")
 		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("GET,HEAD"))
 	}
 	r.OPTIONS(dashboardHealth, options)
-	r.OPTIONS(dashboardLogs, legacyAccess, options)
 	r.NoRoute(func(c *gin.Context) {
-		if c.Request.URL.Path == authPath || strings.HasPrefix(c.Request.URL.Path, authPath+"/") {
+		if versionedPath(c.Request.URL.Path) {
 			middleware.Abort(c, middleware.NotFound)
 			return
 		}
@@ -68,6 +68,10 @@ func NewDashboard(h *handler.Dashboard, frontend *os.Root, authentication handle
 		}
 		r.ServeHTTP(w, req)
 	})
+}
+
+func versionedPath(p string) bool {
+	return p == "/api/v1" || strings.HasPrefix(p, "/api/v1/")
 }
 
 func serveDashboard(w http.ResponseWriter, req *http.Request, frontend *os.Root) {

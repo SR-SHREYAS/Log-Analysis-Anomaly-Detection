@@ -69,7 +69,7 @@ jobs:
       - run: npm run lint
 
   test-go:
-    name: Test Ingestion, Dashboard, Authentication and Migrations (Go)
+    name: Test backend (Go)
     needs: lint-go
     runs-on: ubuntu-latest
     defaults:
@@ -124,7 +124,7 @@ jobs:
         run: pytest test_processor.py -v --tb=short --cov=processor --cov-report=term
 
   test-oracle-migrations:
-    name: Test migrations and authentication on a live Oracle database
+    name: Test migrations, authentication, organizations and dashboard on live Oracle
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -142,18 +142,14 @@ jobs:
         env:
           COMPOSE_PROJECT_NAME: sentinel-migration-ci-${{ github.run_id }}
           ORACLE_CONNECT_STRING: 127.0.0.1:1521/FREEPDB1
-          RUN_ORACLE_MIGRATION_INTEGRATION: "1"
-          RUN_ORACLE_AUTH_INTEGRATION: "1"
-          RUN_ORACLE_INTEGRATION: "1"
+          MIGRATION_TEST_PYTHON: python
         run: |
           export ORACLE_DB_PASSWORD="OracleA1_$(openssl rand -hex 12)"
           export ORACLE_APP_PASSWORD="OracleA1_$(openssl rand -hex 12)"
           export MIGRATION_TEST_SYS_PASSWORD="$ORACLE_DB_PASSWORD"
           docker compose up -d --wait --wait-timeout 600 oracle
-          go -C backend test -count=1 -v -run '^TestOracleMigrations$' ./internal/database/migration
-          go -C backend test -count=1 -v -run '^TestOracleAuthentication$' ./internal/database/migration
           docker compose run --rm --build migrate up
-          go -C backend test -count=1 -v -run '^TestDashboardRepositoryLiveOracle$' ./internal/repository
+          make test-oracle
 
   test-node:
     name: Test and Build React Dashboard
@@ -199,7 +195,7 @@ jobs:
         run: |
           docker compose config --quiet
           bash -n db/init/01_schema.sh
-      - name: Validate Dockerfiles
+      - name: Run infrastructure checks
         run: pytest tests/integration/test_docker_build.py -v --tb=short
 
   build-images:

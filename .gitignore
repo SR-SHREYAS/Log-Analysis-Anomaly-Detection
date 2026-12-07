@@ -72,6 +72,8 @@ coverage/
 !/docs/api/
 /docs/api/*
 !/docs/api/authentication.md
+!/docs/api/organizations.md
+!/docs/api/rbac.md
 !/docs/database/
 /docs/database/*
 !/docs/database/migrations.md

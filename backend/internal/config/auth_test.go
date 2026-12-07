@@ -9,7 +9,7 @@ import (
 
 func TestAuthConfiguration(t *testing.T) {
 	cfg, err := loadAuth()
-	if err != nil || cfg.RegistrationEnabled || !cfg.CookieSecure || cfg.AllowLegacyLogAccess ||
+	if err != nil || cfg.RegistrationEnabled || !cfg.CookieSecure ||
 		cfg.SessionTTL != 168*time.Hour || cfg.SessionTouchInterval != 5*time.Minute || cfg.HashMaxConcurrency != 2 ||
 		cfg.LoginIP != (RateLimit{10, time.Minute}) || cfg.LoginAccount != (RateLimit{5, time.Minute}) ||
 		cfg.RegistrationIP != (RateLimit{5, 10 * time.Minute}) {

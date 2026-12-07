@@ -12,29 +12,33 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 	"time"
 
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/auth"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/config"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/handler"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/model"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/rbac"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/service"
 )
 
 type dashboardRepository struct {
-	logs  []model.DashboardLog
-	limit int
-	err   error
+	logs           []model.DashboardLog
+	limit          int
+	organizationID uuid.UUID
+	err            error
 }
 
-func (repo *dashboardRepository) Logs(_ context.Context, limit int) ([]model.DashboardLog, error) {
-	repo.limit = limit
+func (repo *dashboardRepository) Logs(_ context.Context, id uuid.UUID, limit int) ([]model.DashboardLog, error) {
+	repo.limit, repo.organizationID = limit, id
 	return repo.logs, repo.err
 }
 
 func dashboardRouter(repo *dashboardRepository, readyError error, frontend *os.Root) http.Handler {
 	svc := service.NewDashboard(repo, func(context.Context) error { return readyError }, time.Second)
-	return NewDashboard(handler.NewDashboard(svc), frontend, dashboardAuth{}, config.Auth{AllowLegacyLogAccess: true})
+	return NewDashboard(handler.NewDashboard(svc), frontend, dashboardAuth{}, config.Auth{}, dashboardOrganizations{})
 }
 
 type dashboardAuth struct {
@@ -49,6 +53,23 @@ func (dashboardAuth) Authenticate(_ context.Context, token auth.TokenHash) (auth
 		return auth.Principal{}, auth.ErrUnauthenticated
 	}
 	return auth.Principal{Status: model.UserActive}, nil
+}
+
+var dashboardOrgID = uuid.MustParse("db7ef14f-b23d-42a1-ba37-8258f7eddf77")
+
+const scopedLogsPath = "/api/v1/organizations/db7ef14f-b23d-42a1-ba37-8258f7eddf77/logs"
+
+type dashboardOrganizations struct {
+	handler.OrganizationService
+}
+
+func (dashboardOrganizations) Resolve(_ context.Context, actor auth.Principal, id uuid.UUID) (rbac.Principal, model.Organization, error) {
+	if id != dashboardOrgID {
+		return rbac.Principal{}, model.Organization{}, rbac.ErrOrganizationNotFound
+	}
+	return rbac.Principal{UserID: actor.UserID, SessionID: actor.SessionID, OrganizationID: id,
+			MembershipID: dashboardOrgID, Role: rbac.Viewer, Permissions: []rbac.Permission{rbac.LogsRead}},
+		model.Organization{ID: id}, nil
 }
 
 func request(r http.Handler, method, target string) *httptest.ResponseRecorder {
@@ -92,8 +113,8 @@ func TestDashboardLogsContract(t *testing.T) {
 		{ID: "1", TimestampProcessed: 1.5},
 	}}
 	r := dashboardRouter(repo, nil, nil)
-	res := request(r, http.MethodGet, "/api/logs")
-	if res.Code != 200 || !strings.HasPrefix(res.Header().Get("Content-Type"), "application/json") || repo.limit != 50 {
+	res := request(r, http.MethodGet, scopedLogsPath)
+	if res.Code != 200 || !strings.HasPrefix(res.Header().Get("Content-Type"), "application/json") || repo.limit != 50 || repo.organizationID != dashboardOrgID {
 		t.Fatalf("logs = %d with limit %d and content type %s", res.Code, repo.limit, res.Header().Get("Content-Type"))
 	}
 	want := `[
@@ -125,7 +146,7 @@ func TestDashboardLogsQueryAndEmptyResults(t *testing.T) {
 		"?size[a=b]=1&size=5": 50, "?size[0][0][0][0][0][toString]=1": 50,
 	} {
 		t.Run(query, func(t *testing.T) {
-			res := request(r, http.MethodGet, "/api/logs"+query)
+			res := request(r, http.MethodGet, scopedLogsPath+query)
 			if res.Code != 200 || res.Body.String() != "[]" || repo.limit != limit {
 				t.Fatalf("logs = %d %s, limit = %d (want %d)", res.Code, res.Body, repo.limit, limit)
 			}
@@ -136,9 +157,9 @@ func TestDashboardLogsQueryAndEmptyResults(t *testing.T) {
 func TestDashboardLogsError(t *testing.T) {
 	repo := &dashboardRepository{err: errors.New("private connection details")}
 	r := dashboardRouter(repo, nil, nil)
-	for _, query := range []string{"", "?size[toString]=7"} {
-		res := request(r, http.MethodGet, "/api/logs"+query)
-		if res.Code != 502 || res.Body.String() != `{"error":"Failed to fetch logs"}` {
+	for query, want := range map[string]int{"": 503, "?size[toString]=7": 502} {
+		res := request(r, http.MethodGet, scopedLogsPath+query)
+		if res.Code != want || strings.Contains(res.Body.String(), "private") {
 			t.Fatalf("logs failure = %d %s", res.Code, res.Body)
 		}
 	}
@@ -182,7 +203,6 @@ func TestDashboardStaticAndRouting(t *testing.T) {
 		{"/logs/detail/", "text/html", "<html>dashboard</html>"},
 		{"/assets/script.js", "text/javascript", "console.log('asset')"},
 		{"/robots.txt", "text/plain", "User-agent: *"},
-		{"/API/LOGS/", "application/json", "[]"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			res := request(r, http.MethodGet, tc.path)
@@ -210,25 +230,26 @@ func TestDashboardStaticAndRouting(t *testing.T) {
 	if res := request(r, http.MethodHead, "/api/health/"); res.Code != 200 {
 		t.Errorf("HEAD /api/health/ = %d", res.Code)
 	}
-	if res := request(r, http.MethodOptions, "/api/logs"); res.Header().Get("Allow") != "GET,HEAD" || res.Code != 200 {
+	if res := request(r, http.MethodOptions, "/api/logs"); res.Code != 410 {
 		t.Errorf("OPTIONS /api/logs = %d %v", res.Code, res.Header())
 	}
 }
 
-func TestDashboardLogsFailClosed(t *testing.T) {
+func TestDashboardLegacyEndpointRemoved(t *testing.T) {
+	t.Setenv("AUTH_ALLOW_LEGACY_LOG_ACCESS", "true")
 	repo := &dashboardRepository{}
-	svc := service.NewDashboard(repo, nil, time.Second)
-	r := NewDashboard(handler.NewDashboard(svc), nil, dashboardAuth{}, config.Auth{})
+	r := dashboardRouter(repo, nil, nil)
 	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions} {
-		res := request(r, method, "/API/LOGS/")
-		if res.Code != http.StatusForbidden || repo.limit != 0 {
-			t.Errorf("%s logs returned %d and called the repository with %d", method, res.Code, repo.limit)
+		for _, authenticated := range []bool{false, true} {
+			req := httptest.NewRequest(method, "/API/LOGS/", nil)
+			if authenticated {
+				req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: testDashboardToken})
+			}
+			res := httptest.NewRecorder()
+			r.ServeHTTP(res, req)
+			if res.Code != http.StatusGone || !strings.Contains(res.Body.String(), "LEGACY_ENDPOINT_REMOVED") || repo.limit != 0 {
+				t.Errorf("%s logs returned %d %s and repository limit %d", method, res.Code, res.Body, repo.limit)
+			}
 		}
-	}
-	r = dashboardRouter(repo, nil, nil)
-	res := httptest.NewRecorder()
-	r.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/logs", nil))
-	if res.Code != http.StatusUnauthorized || repo.limit != 0 {
-		t.Fatalf("enabled logs without a session: %d, repo limit %d", res.Code, repo.limit)
 	}
 }

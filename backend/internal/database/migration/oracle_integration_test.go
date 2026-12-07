@@ -252,7 +252,8 @@ INSERT INTO migration_probe VALUES ('a;/''b')
 	})
 
 	t.Run("Python processor and dashboard repository", func(t *testing.T) {
-		newSchema(t)
+		db, _ := newSchema(t)
+		t.Setenv("MIGRATIONS_DIR", productionMigrations)
 		requireCLI(t, ctx, "up", 0, "APPLIED")
 		python := os.Getenv("MIGRATION_TEST_PYTHON")
 		if python == "" {
@@ -292,13 +293,13 @@ finally:
 		httpHandler := router.NewDashboard(handler.NewDashboard(service.NewDashboard(
 			repository.NewDashboard(pool), func(ctx context.Context) error { return database.CheckReady(ctx, pool) },
 			cfg.Oracle.QueryTimeout,
-		)), nil, nil, cfg.Auth)
+		)), nil, nil, cfg.Auth, nil)
 		for _, tc := range []struct {
 			path, want string
 			status     int
 		}{
 			{"/api/health", `"status":"ok"`, 200},
-			{"/api/logs", `"code":"FORBIDDEN"`, 403},
+			{"/api/logs", `"code":"LEGACY_ENDPOINT_REMOVED"`, 410},
 		} {
 			out := httptest.NewRecorder()
 			httpHandler.ServeHTTP(out, httptest.NewRequest("GET", tc.path, nil))
@@ -306,11 +307,20 @@ finally:
 				t.Fatalf("%s: got %d %s", tc.path, out.Code, out.Body)
 			}
 		}
-		logs, err := repository.NewDashboard(pool).Logs(ctx, 10)
-		if err != nil || len(logs) != 1 || logs[0].Message.String != "processor persisted this row" {
-			t.Fatalf("processor log query: %d rows (%v)", len(logs), err)
+		if got := oracleInt(t, ctx, db, `SELECT COUNT(*) FROM logs WHERE kafka_topic = 'oracle-migration-probe'
+			AND organization_id IS NULL AND DBMS_LOB.SUBSTR(message, 100, 1) = 'processor persisted this row'`); got != 1 {
+			t.Fatalf("processor inserted %d unassigned logs (want 1)", got)
 		}
-
+		api := liveAuthRouter(t, pool, repository.NewAuth(pool), true)
+		email := "processor-check@example.test"
+		requireLiveStatus(t, liveAuthRequest(api, "POST", liveAuthPath+"/register", liveRegisterBody(email), nil), 201, "")
+		cookie, _ := liveLogin(t, api, email, nil)
+		org := createLiveOrganization(t, api, cookie, "processor-check")
+		res := liveAuthRequest(api, "GET", liveOrganizationsPath+"/"+org.ID+"/logs", "", cookie)
+		requireLiveStatus(t, res, 200, "")
+		if res.Body.String() != "[]" {
+			t.Fatalf("organization API exposed an unassigned processor log: %s", res.Body)
+		}
 	})
 }
 

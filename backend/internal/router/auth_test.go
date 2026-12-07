@@ -130,7 +130,7 @@ func checkAuthHTTP(t *testing.T, response *httptest.ResponseRecorder, status int
 func TestAuthHTTPContracts(t *testing.T) {
 	f := newAuthEndpoints(t)
 	cfg := testAuthConfig()
-	r := NewDashboard(nil, nil, f, cfg)
+	r := NewDashboard(nil, nil, f, cfg, nil)
 	out := testAuthHTTP(r, "POST", "/register", registerJSON, "", nil)
 	checkAuthHTTP(t, out, 201, "")
 	expected := `{"user_id":"` + f.user.ID.String() + `","email":"user@example.test","display_name":"Example User","status":"ACTIVE","created_at":"2026-12-05T10:00:00.123456Z","updated_at":"2026-12-05T10:00:00.123456Z","last_login_at":null}`
@@ -180,7 +180,7 @@ func TestAuthHTTPContracts(t *testing.T) {
 	}
 
 	cfg.CookieSecure = false
-	local := NewDashboard(nil, nil, f, cfg)
+	local := NewDashboard(nil, nil, f, cfg, nil)
 	out = testAuthHTTP(local, "POST", "/login", loginJSON, "", nil)
 	checkAuthHTTP(t, out, 200, "")
 	checkCookie(t, out.Result().Cookies()[0], false)
@@ -197,7 +197,7 @@ func checkCookie(t *testing.T, cookie *http.Cookie, secure bool) {
 func TestAuthHTTPValidationAndErrors(t *testing.T) {
 	f := newAuthEndpoints(t)
 	cfg := testAuthConfig()
-	r := NewDashboard(nil, nil, f, cfg)
+	r := NewDashboard(nil, nil, f, cfg, nil)
 	for _, body := range []string{
 		`{`, `[]`, `null`, `{"email":null,"password":"present"}`, `{"email":"missing-password"}`,
 		loginJSON + ` {}`, loginJSON + ` null`, strings.Repeat(" ", 8192) + loginJSON,
@@ -267,7 +267,7 @@ func TestAuthHTTPValidationAndErrors(t *testing.T) {
 		t.Fatal("database failure discarded a potentially valid session")
 	}
 	cfg.RegistrationEnabled = false
-	disabled := NewDashboard(nil, nil, f, cfg)
+	disabled := NewDashboard(nil, nil, f, cfg, nil)
 	checkAuthHTTP(t, testAuthHTTP(disabled, "POST", "/register", registerJSON, "", nil), 403, "REGISTRATION_DISABLED")
 }
 
@@ -278,7 +278,7 @@ func TestAuthHTTPRateLimits(t *testing.T) {
 	cfg.LoginIP.Attempts = 2
 	cfg.LoginAccount.Attempts = 1
 	cfg.RegistrationIP.Attempts = 1
-	r := NewDashboard(nil, nil, f, cfg)
+	r := NewDashboard(nil, nil, f, cfg, nil)
 	forwarded := func(forward string, remote string) func(*http.Request) {
 		return func(req *http.Request) {
 			req.RemoteAddr = remote

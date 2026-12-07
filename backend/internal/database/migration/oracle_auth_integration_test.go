@@ -54,7 +54,7 @@ func TestOracleAuthentication(t *testing.T) {
 		logsID := logsObject(t, ctx, db)
 		seedAuthLog(t, ctx, db)
 		t.Setenv("MIGRATIONS_DIR", productionMigrations)
-		requireCLI(t, ctx, "up", 0, "000003 create_sessions APPLIED")
+		requireCLI(t, ctx, "up", 0, "000010 enforce_single_owner APPLIED")
 		requireCLI(t, ctx, "validate", 0, "is valid")
 		if logsObject(t, ctx, db) != logsID || oracleInt(t, ctx, db, "SELECT COUNT(*) FROM logs WHERE kafka_offset = 7") != 1 {
 			t.Fatal("upgrade altered the logs table or its data")
@@ -69,10 +69,10 @@ func TestOracleAuthentication(t *testing.T) {
 	t.Run("fresh migration and persistent HTTP authentication", func(t *testing.T) {
 		db, oracleCfg := createOracleTestSchema(t, ctx, admin)
 		t.Setenv("MIGRATIONS_DIR", productionMigrations)
-		requireCLI(t, ctx, "up", 0, "000003 create_sessions APPLIED")
-		requireCLI(t, ctx, "version", 0, "000003")
+		requireCLI(t, ctx, "up", 0, "000010 enforce_single_owner APPLIED")
+		requireCLI(t, ctx, "version", 0, "000010")
 		seedAuthLog(t, ctx, db)
-		first := liveAuthRouter(t, db, repository.NewAuth(db), true, false)
+		first := liveAuthRouter(t, db, repository.NewAuth(db), true)
 		mary := liveRegisterBody("MARY@example.test")
 		duplicate := liveRegisterBody(" mary@example.test ")
 		registrations := make(chan *httptest.ResponseRecorder, 2)
@@ -134,7 +134,7 @@ func TestOracleAuthentication(t *testing.T) {
 		if cookie1.Value == cookie2.Value {
 			t.Fatal("repeated login reused the supplied cookie")
 		}
-		requireLiveStatus(t, liveAuthRequest(first, "GET", "/api/logs", "", cookie1), 403, "FORBIDDEN")
+		requireLiveStatus(t, liveAuthRequest(first, "GET", "/api/logs", "", cookie1), 410, "LEGACY_ENDPOINT_REMOVED")
 
 		// Re-open Oracle on a separate pool and reconstruct an API instance.
 		secondDB, err := database.OpenOracle(ctx, oracleCfg)
@@ -142,7 +142,7 @@ func TestOracleAuthentication(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { secondDB.Close() })
-		second := liveAuthRouter(t, secondDB, repository.NewAuth(secondDB), false, true)
+		second := liveAuthRouter(t, secondDB, repository.NewAuth(secondDB), false)
 		requireLiveStatus(t, liveAuthRequest(second, "POST", liveAuthPath+"/register", mary, nil), 403, "REGISTRATION_DISABLED")
 		var me dto.PublicUser
 		res := liveAuthRequest(second, "GET", liveAuthPath+"/me", "", cookie1)
@@ -151,12 +151,7 @@ func TestOracleAuthentication(t *testing.T) {
 		if me.UserID != user.UserID || me.LastLoginAt == nil || me.LastLoginAt.Before(*user.LastLoginAt) {
 			t.Fatal("session or user metadata missing on the second Oracle pool")
 		}
-		res = liveAuthRequest(second, "GET", "/api/logs?size=1", "", cookie1)
-		requireLiveStatus(t, res, 200, "")
-		if !strings.Contains(res.Body.String(), `"message":"pre-auth log"`) ||
-			!strings.Contains(res.Body.String(), `"timestamp_processed":1.125`) {
-			t.Fatalf("legacy logs changed serialization: %s", res.Body)
-		}
+		requireLiveStatus(t, liveAuthRequest(second, "GET", "/api/logs?size=1", "", cookie1), 410, "LEGACY_ENDPOINT_REMOVED")
 
 		sessions := liveSessions(t, second, cookie2)
 		others := liveSessions(t, second, otherCookie)
@@ -291,8 +286,8 @@ func TestOracleAuthentication(t *testing.T) {
 					_, err := db.ExecContext(ctx, "UPDATE users SET status = 'SUSPENDED' WHERE user_id = :id", user.UserID[:])
 					return err
 				}}
-				api := liveAuthRouter(t, secondDB, probe, false, true)
-				res := liveAuthRequest(api, "GET", "/api/logs", "", cookie)
+				api := liveAuthRouter(t, secondDB, probe, false)
+				res := liveAuthRequest(api, "GET", liveAuthPath+"/me", "", cookie)
 				if !changed {
 					t.Fatal("request did not attempt to touch the stale session")
 				}
@@ -322,21 +317,26 @@ func seedAuthLog(t *testing.T, ctx context.Context, db *sql.DB) {
 		VALUES ('auth-fixture', 0, 7, 'pre-auth log', 'N', 1.125)`)
 }
 
-func liveAuthRouter(t *testing.T, db *sql.DB, repo service.AuthRepository, registration, legacy bool) http.Handler {
+func liveAuthRouter(t *testing.T, db *sql.DB, repo service.AuthRepository, registration bool) http.Handler {
+	t.Helper()
+	return liveRouterWithOrganizations(t, db, repo, registration, service.NewOrganizations(repository.NewOrganizations(db), 5*time.Second))
+}
+
+func liveRouterWithOrganizations(t *testing.T, db *sql.DB, repo service.AuthRepository, registration bool, orgs handler.OrganizationService) http.Handler {
 	t.Helper()
 	hasher, err := auth.NewPasswordHasher(2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rates := config.RateLimit{Attempts: 30, Window: time.Minute}
-	cfg := config.Auth{RegistrationEnabled: registration, AllowLegacyLogAccess: legacy, CookieSecure: true,
+	cfg := config.Auth{RegistrationEnabled: registration, CookieSecure: true,
 		SessionTTL: 168 * time.Hour, SessionTouchInterval: 5 * time.Minute, AllowedOrigins: []string{"https://sentinel.test:443"},
 		LoginAccount: rates, LoginIP: rates, RegistrationIP: rates}
 	authSvc := service.NewAuth(repo, hasher, 5*time.Second, cfg.SessionTTL, cfg.SessionTouchInterval)
 	dashboard := service.NewDashboard(repository.NewDashboard(db), func(ctx context.Context) error {
 		return database.CheckReady(ctx, db)
 	}, time.Second)
-	return router.NewDashboard(handler.NewDashboard(dashboard), nil, authSvc, cfg)
+	return router.NewDashboard(handler.NewDashboard(dashboard), nil, authSvc, cfg, orgs)
 }
 
 func liveRegisterBody(email string) string {

@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/google/uuid"
 	"github.com/sijms/go-ora/v3/types"
+
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/auth"
 
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/model"
 )
@@ -24,6 +27,7 @@ const dashboardLogsSQL = `
       cluster_id AS "cluster_id",
       timestamp_processed AS "timestamp_processed"
     FROM logs
+    WHERE organization_id = :organization_id
     ORDER BY timestamp_log DESC NULLS LAST, log_id DESC
   ) WHERE ROWNUM <= :row_limit
 `
@@ -36,8 +40,12 @@ func NewDashboard(db *sql.DB) *Dashboard {
 	return &Dashboard{db: db}
 }
 
-func (repo *Dashboard) Logs(ctx context.Context, limit int) ([]model.DashboardLog, error) {
-	rows, err := repo.db.QueryContext(ctx, dashboardLogsSQL, sql.Named("row_limit", limit))
+func (repo *Dashboard) Logs(ctx context.Context, organizationID uuid.UUID, limit int) ([]model.DashboardLog, error) {
+	if organizationID == uuid.Nil {
+		return nil, auth.ErrValidation
+	}
+	rows, err := repo.db.QueryContext(ctx, dashboardLogsSQL,
+		sql.Named("organization_id", organizationID[:]), sql.Named("row_limit", limit))
 	if err != nil {
 		return nil, err
 	}

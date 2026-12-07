@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -124,9 +123,8 @@ func (h *Auth) RevokeSession(c *gin.Context) {
 	if !ok {
 		return
 	}
-	raw := c.Param("id")
-	id, err := uuid.Parse(raw)
-	if err != nil || !strings.EqualFold(id.String(), raw) {
+	id, valid := auth.ParseUUID(c.Param("id"))
+	if !valid {
 		middleware.Abort(c, middleware.ValidationError)
 		return
 	}

@@ -135,6 +135,6 @@ def test_compose_auth_defaults_are_scoped_to_local_dashboard():
     assert dashboard["ports"][0]["host_ip"] == "127.0.0.1"
     assert dashboard["environment"]["AUTH_COOKIE_SECURE"] == "false"
     assert dashboard["environment"]["AUTH_REGISTRATION_ENABLED"] == "false"
-    assert dashboard["environment"]["AUTH_ALLOW_LEGACY_LOG_ACCESS"] == "false"
+    assert "AUTH_ALLOW_LEGACY_LOG_ACCESS" not in dashboard["environment"]
     for service in ("ingestion-service", "migrate", "processing-service"):
         assert not any(key.startswith("AUTH_") for key in services[service]["environment"])

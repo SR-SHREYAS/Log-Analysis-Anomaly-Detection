@@ -66,6 +66,23 @@ apply the pending versions in order and preserve log data. The dashboard and
 processor wait for the runner to exit successfully. Ingestion depends on Kafka
 health.
 
+The current schema version is `000010`.
+
+| Version | Change |
+| --- | --- |
+| `000004` | Add organizations with a unique normalized slug, creator FK and lifecycle checks |
+| `000005` | Add the role and permission catalogs and their grant table |
+| `000006` | Seed four fixed roles, 19 permissions and their [grants](../api/rbac.md) |
+| `000007` | Add memberships, organization/user uniqueness and lookup indexes |
+| `000008` | Add organization audit events, JSON metadata validation and listing/denial indexes |
+| `000009` | Add nullable `LOGS.ORGANIZATION_ID`, its FK and `LOGS_ORG_NEWEST_IX` |
+| `000010` | Add `MEMBERSHIPS_ACTIVE_OWNER_UK` to prevent duplicate active owners |
+
+Version `000009` leaves existing rows unassigned and leaves the existing
+Kafka-coordinate uniqueness constraint intact. The processor continues omitting
+`ORGANIZATION_ID` on insert. Organization-scoped reads exclude unassigned rows.
+See the [organization schemas and contracts](../api/organizations.md).
+
 When the runner finds legacy history, it checks the original
 `VERSION VARCHAR2(100 CHAR)` primary key and
 `APPLIED_AT TIMESTAMP(6) WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL`. It then
@@ -174,16 +191,26 @@ using the documented delimiters and test the release on a fresh database and
 an isolated copy of the expected existing schema. Review object and data
 changes before publishing. Follow-up fixes use a new version.
 
-The Go integration suite creates and cleans up randomly named test schemas in
-a writable Oracle PDB with the repository bootstrap applied. It uses
-`MIGRATION_TEST_SYS_PASSWORD` to provision these schemas. Use an isolated
-test Oracle instance and install `processing-service/requirements.txt` in the
-Python interpreter used for the processor compatibility check.
+Use an isolated test Oracle instance with the repository bootstrap applied.
+The migration, authentication and organization suites provision and clean up
+randomly named schemas using `MIGRATION_TEST_SYS_PASSWORD`. The dashboard
+repository suite uses the already migrated application schema and verifies
+that an unmatched organization returns zero rows. Export
+`ORACLE_CONNECT_STRING`, `ORACLE_USER`, `ORACLE_APP_PASSWORD` and
+`MIGRATION_TEST_SYS_PASSWORD` for the test PDB before running
+`make test-oracle` from the repository root. Install
+`processing-service/requirements.txt` in the Python interpreter used for
+the migration suite's processor compatibility check.
 
 ```bash
 cd backend
-# Export ORACLE_CONNECT_STRING and MIGRATION_TEST_SYS_PASSWORD for the test PDB.
 # Optionally export MIGRATION_TEST_PYTHON to select the Python interpreter.
 RUN_ORACLE_MIGRATION_INTEGRATION=1 go test -count=1 -v \
   -run '^TestOracleMigrations$' ./internal/database/migration
+RUN_ORACLE_AUTH_INTEGRATION=1 go test -count=1 -v \
+  -run '^TestOracleAuthentication$' ./internal/database/migration
+RUN_ORACLE_ORGANIZATIONS_INTEGRATION=1 go test -count=1 -v \
+  -run '^TestOracleOrganizations$' ./internal/database/migration
+RUN_ORACLE_INTEGRATION=1 go test -count=1 -v \
+  -run '^TestDashboardRepositoryLiveOracle$' ./internal/repository
 ```

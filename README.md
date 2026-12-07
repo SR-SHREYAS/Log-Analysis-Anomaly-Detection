@@ -62,20 +62,21 @@ The Go API uses Oracle-backed users and sessions. Public registration is disable
 by default. See the [authentication guide](docs/api/authentication.md) for
 provisioning with `make userctl`, login, and session management.
 
-The current React dashboard cannot sign in. `GET /api/logs` denies access by
-default because the table is shared. For isolated local API testing,
-`AUTH_ALLOW_LEGACY_LOG_ACCESS=true` permits authenticated requests to retrieve
-all logs. With that setting, the response remains a bare JSON array, sorted by `timestamp_log` descending with nulls last and `log_id` descending
-for ties. The `size` parameter defaults to 50 when omitted or invalid. Integer
-values are clamped to 1–200. As before, a blank value is treated as zero and
-clamped to 1. Identifiers are uppercase hexadecimal, timestamps are numeric
-epoch seconds, and nullable timestamps and cluster IDs remain JSON null.
-Missing text fields retain their existing defaults, including `Normal` for
-null or empty Oracle explanation CLOBs.
+An authenticated user can create an organization, manage its memberships as
+authorized and read logs at `GET /api/v1/organizations/{organization_id}/logs`.
+See the [organization API](docs/api/organizations.md) and the
+[fixed role-permission matrix](docs/api/rbac.md).
+
+`/api/logs` has been permanently removed and returns 410 with
+`LEGACY_ENDPOINT_REMOVED` for GET. Historical logs remain unassigned.
+The existing ingestion and processor continue producing unassigned logs.
+Organization-scoped APIs exclude all unassigned rows. The React dashboard
+requires subsequent authentication and organization integration. API-key
+authentication and tenant-aware ingestion are not implemented.
 
 `GET /api/health` checks that the application account can query `logs`. It
-returns HTTP 503 when Oracle or the schema is unavailable. A failed log query
-returns HTTP 502. The API checks readiness before it starts listening.
+returns HTTP 503 when Oracle or the schema is unavailable. The API checks
+readiness before it starts listening.
 
 Run the included end-to-end demonstration after the stack is healthy:
 
@@ -133,17 +134,13 @@ cd backend && go test -race ./...
 cd ../processing-service && python -m pytest -q
 cd ../dashboard && npm ci && npm run lint && npm test && npm run build
 cd .. && docker compose config --quiet
+python -m pytest tests/integration/test_docker_build.py
 ```
 
-With Oracle running and its application settings exported, run the
-read-only integration check from `backend/`.
-
-```bash
-RUN_ORACLE_INTEGRATION=1 go test -run TestDashboardRepositoryLiveOracle -v ./internal/repository
-```
-
-The [authentication guide](docs/api/authentication.md) describes the live
-Oracle authentication suite and local HTTP verification.
+Run `make test-oracle` against an isolated, migrated test PDB to execute the
+migration, authentication, organization/RBAC and dashboard repository suites.
+The [Oracle migration guide](docs/database/migrations.md) lists the required
+environment variables and individual commands.
 
 Run `make migrate-status`, `make migrate-validate`, or `make migrate-version`
 to inspect migration state. The [Oracle migration guide](docs/database/migrations.md)
@@ -151,8 +148,8 @@ includes the opt-in integration suite and recovery procedure.
 
 `make up`, `make status`, `make test`, and `make lint` offer the same focused
 development tasks. Set `DOCKER_CONTEXT=desktop-linux` with Make to select
-Docker Desktop explicitly. CI verifies linting, tests, Dockerfile structure, and image
-builds; it does not publish images or deploy infrastructure.
+Docker Desktop explicitly. CI verifies linting, tests, Dockerfile structure,
+and image builds. A manual workflow dispatch runs all four live Oracle suites.
 
 ## Repository contents
 
@@ -161,6 +158,8 @@ builds; it does not publish images or deploy infrastructure.
 dashboard/                     React UI and dashboard Dockerfile
 db/init/01_schema.sh           Oracle account and tablespace bootstrap
 db/migrations/                 Versioned application SQL
+docs/api/                      Authentication, organization and RBAC contracts
+docs/database/                 Oracle migration and verification guide
 backend/                       Shared Go module
   cmd/api/                      Dashboard API and frontend server
   cmd/ingestion/                Ingestion service entry point

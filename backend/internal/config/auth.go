@@ -20,7 +20,6 @@ type Auth struct {
 	SessionTTL                            time.Duration
 	CookieSecure                          bool
 	AllowedOrigins                        []string
-	AllowLegacyLogAccess                  bool
 	SessionTouchInterval                  time.Duration
 	HashMaxConcurrency                    int
 	LoginIP, LoginAccount, RegistrationIP RateLimit
@@ -35,7 +34,6 @@ func loadAuth() (Auth, error) {
 	}{
 		{"AUTH_REGISTRATION_ENABLED", false, &cfg.RegistrationEnabled},
 		{"AUTH_COOKIE_SECURE", true, &cfg.CookieSecure},
-		{"AUTH_ALLOW_LEGACY_LOG_ACCESS", false, &cfg.AllowLegacyLogAccess},
 	} {
 		value, exists := os.LookupEnv(setting.name)
 		if !exists {

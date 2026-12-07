@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 )
 
 func NormalizeEmail(input string) (string, bool) {
@@ -47,4 +49,10 @@ func NormalizeDisplayName(input string) (string, bool) {
 	}
 	name := strings.TrimSpace(input)
 	return name, name != "" && utf8.RuneCountInString(name) <= 100 && !strings.ContainsFunc(name, unicode.IsControl)
+}
+
+// ParseUUID accepts only the hyphenated form used in public resource URLs.
+func ParseUUID(raw string) (uuid.UUID, bool) {
+	id, err := uuid.Parse(raw)
+	return id, err == nil && strings.EqualFold(id.String(), raw)
 }

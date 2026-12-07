@@ -18,7 +18,3 @@ type DashboardHealth struct {
 	Status string `json:"status"`
 	Error  string `json:"error,omitempty"`
 }
-
-type DashboardError struct {
-	Error string `json:"error"`
-}

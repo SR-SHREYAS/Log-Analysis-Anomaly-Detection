@@ -1,4 +1,4 @@
-.PHONY: up status api frontend test lint help userctl migrate-up migrate-status migrate-validate migrate-version
+.PHONY: up status api frontend test test-oracle lint help userctl migrate-up migrate-status migrate-validate migrate-version
 
 DOCKER_CONTEXT ?=
 COMPOSE = docker $(if $(DOCKER_CONTEXT),--context $(DOCKER_CONTEXT)) compose
@@ -10,7 +10,8 @@ help:
 	@echo "make api     — Run the Go dashboard API on port 3001"
 	@echo "make userctl — Build backend/bin/userctl"
 	@echo "make frontend — Run the Vite development server"
-	@echo "make test    — Run Go, Python, and React tests and build React"
+	@echo "make test    — Run Go, Python, infrastructure and React tests and build React"
+	@echo "make test-oracle — Run all four live Oracle suites against a migrated test PDB"
 	@echo "make lint    — Run Go fmt/vet, Python ruff, React lint"
 	@echo "make migrate-{up,status,validate,version} — Run the Oracle migration CLI"
 
@@ -33,7 +34,14 @@ frontend:
 test:
 	cd backend && go test -v -race -cover ./...
 	cd processing-service && python3 -m pytest test_processor.py -v
+	python3 -m pytest tests/integration/test_docker_build.py -v
 	cd dashboard && npm ci && npm test && npm run build
+
+test-oracle:
+	cd backend && RUN_ORACLE_MIGRATION_INTEGRATION=1 go test -count=1 -v -run '^TestOracleMigrations$$' ./internal/database/migration
+	cd backend && RUN_ORACLE_AUTH_INTEGRATION=1 go test -count=1 -v -run '^TestOracleAuthentication$$' ./internal/database/migration
+	cd backend && RUN_ORACLE_ORGANIZATIONS_INTEGRATION=1 go test -count=1 -v -run '^TestOracleOrganizations$$' ./internal/database/migration
+	cd backend && RUN_ORACLE_INTEGRATION=1 go test -count=1 -v -run '^TestDashboardRepositoryLiveOracle$$' ./internal/repository
 
 lint:
 	cd backend && gofmt -l . && go vet ./...

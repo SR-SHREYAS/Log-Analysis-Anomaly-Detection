@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/config"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/database"
 )
@@ -31,6 +33,7 @@ func (c logConnection) QueryContext(_ context.Context, query string, args []driv
 	c.rows.args = args
 	if !strings.Contains(query, `RAWTOHEX(log_id)`) ||
 		!strings.Contains(query, "ORDER BY timestamp_log DESC NULLS LAST, log_id DESC") ||
+		!strings.Contains(query, "WHERE organization_id = :organization_id") ||
 		!strings.Contains(query, "ROWNUM <= :row_limit") {
 		return nil, errors.New("unexpected SQL for dashboard logs")
 	}
@@ -79,11 +82,15 @@ func TestDashboardRepositoryClosesRowsAndBindsLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	logs, err := NewDashboard(db).Logs(context.Background(), 50)
+	orgID := uuid.New()
+	if _, err := NewDashboard(db).Logs(context.Background(), uuid.Nil, 50); err == nil || rows.args != nil {
+		t.Fatal("nil tenant reached SQL")
+	}
+	logs, err := NewDashboard(db).Logs(context.Background(), orgID, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []driver.NamedValue{{Name: "row_limit", Ordinal: 1, Value: int64(50)}}; !reflect.DeepEqual(rows.args, want) {
+	if want := []driver.NamedValue{{Name: "organization_id", Ordinal: 1, Value: orgID[:]}, {Name: "row_limit", Ordinal: 2, Value: int64(50)}}; !reflect.DeepEqual(rows.args, want) {
 		t.Errorf("SQL arguments = %v, want %v", rows.args, want)
 	}
 	if rows.closeCnt != 1 {
@@ -109,7 +116,7 @@ func TestDashboardRepositoryReturnsIterationErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := NewDashboard(db).Logs(context.Background(), 50); !errors.Is(err, failure) {
+	if _, err := NewDashboard(db).Logs(context.Background(), uuid.New(), 50); !errors.Is(err, failure) {
 		t.Fatalf("expected row error, got %v", err)
 	}
 	if rows.closeCnt != 1 {
@@ -138,9 +145,9 @@ func TestDashboardRepositoryLiveOracle(t *testing.T) {
 	if got := db.Stats().OpenConnections; got < 2 {
 		t.Fatalf("expected at least two Oracle connections, got %d", got)
 	}
-	rows, err := NewDashboard(db).Logs(ctx, 200)
-	if err != nil {
-		t.Fatalf("live Oracle logs query failed (%T)", err)
+	rows, err := NewDashboard(db).Logs(ctx, uuid.New(), 200)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("unmatched tenant query returned %d rows (%v)", len(rows), err)
 	}
 	t.Logf("queried %d live Oracle log rows", len(rows))
 }

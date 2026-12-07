@@ -10,13 +10,16 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/auth"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/dto"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/middleware"
 )
 
 type dashboardService interface {
 	CheckReady(context.Context) error
-	Logs(context.Context, *string) ([]dto.DashboardLog, error)
+	Logs(context.Context, uuid.UUID, *string) ([]dto.DashboardLog, error)
 }
 
 type Dashboard struct {
@@ -37,16 +40,21 @@ func (h *Dashboard) Health(c *gin.Context) {
 }
 
 func (h *Dashboard) Logs(c *gin.Context) {
-	size, invalid := dashboardSize(c.Request.URL.RawQuery)
-	if !invalid {
-		logs, err := h.service.Logs(c.Request.Context(), size)
-		if err == nil {
-			c.JSON(http.StatusOK, logs)
-			return
-		}
-		slog.Error("Oracle log query failed")
+	actor, ok := requireOrganization(c)
+	if !ok {
+		return
 	}
-	c.JSON(http.StatusBadGateway, dto.DashboardError{Error: "Failed to fetch logs"})
+	size, invalid := dashboardSize(c.Request.URL.RawQuery)
+	if invalid {
+		middleware.Abort(c, middleware.InvalidLogQuery)
+		return
+	}
+	logs, err := h.service.Logs(c.Request.Context(), actor.OrganizationID, size)
+	if err != nil {
+		middleware.OrganizationError(c, &auth.StorageError{Operation: "read organization logs"})
+		return
+	}
+	c.JSON(http.StatusOK, logs)
 }
 
 var sizeBrackets = regexp.MustCompile(`\[([^\[\]]*)\]`)

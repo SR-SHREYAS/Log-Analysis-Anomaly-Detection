@@ -56,9 +56,10 @@ func run(ctx context.Context) error {
 	}
 	authentication := service.NewAuth(repository.NewAuth(db), hasher, cfg.Oracle.QueryTimeout,
 		cfg.Auth.SessionTTL, cfg.Auth.SessionTouchInterval)
+	organizations := service.NewOrganizations(repository.NewOrganizations(db), cfg.Oracle.QueryTimeout)
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           router.NewDashboard(handler.NewDashboard(dashboard), frontend, authentication, cfg.Auth),
+		Handler:           router.NewDashboard(handler.NewDashboard(dashboard), frontend, authentication, cfg.Auth, organizations),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

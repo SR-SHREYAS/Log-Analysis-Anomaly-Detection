@@ -13,9 +13,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const maxAuthBody = 8 * 1024
+const maxJSONBody = 8 * 1024
 
 func decodeAuthJSON(c *gin.Context, fields map[string]*string) bool {
+	return decodeStringJSON(c, fields, nil)
+}
+
+// decodeStringJSON consumes recognized fields from the supplied maps. Remaining
+// optional fields indicate which values were absent from a partial update.
+func decodeStringJSON(c *gin.Context, required, optional map[string]*string) bool {
 	contentType := c.Request.Header.Values("Content-Type")
 	if len(contentType) != 1 {
 		return false
@@ -24,7 +30,7 @@ func decodeAuthJSON(c *gin.Context, fields map[string]*string) bool {
 	if err != nil || media != "application/json" || (params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8")) {
 		return false
 	}
-	body := http.MaxBytesReader(c.Writer, c.Request.Body, maxAuthBody)
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, maxJSONBody)
 	defer body.Close()
 	data, err := io.ReadAll(body)
 	if err != nil || !utf8.Valid(data) {
@@ -37,8 +43,11 @@ func decodeAuthJSON(c *gin.Context, fields map[string]*string) bool {
 	for decoder.More() {
 		key, err := decoder.Token()
 		name, ok := key.(string)
-		target, known := fields[name]
-		if err != nil || !ok || !known {
+		target := required[name]
+		if target == nil {
+			target = optional[name]
+		}
+		if err != nil || !ok || target == nil {
 			return false
 		}
 		var raw json.RawMessage
@@ -47,9 +56,10 @@ func decodeAuthJSON(c *gin.Context, fields map[string]*string) bool {
 			return false
 		}
 		*target = *value
-		delete(fields, name)
+		delete(required, name)
+		delete(optional, name)
 	}
-	if token, err := decoder.Token(); err != nil || token != json.Delim('}') || len(fields) != 0 {
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') || len(required) != 0 {
 		return false
 	}
 	_, err = decoder.Token()

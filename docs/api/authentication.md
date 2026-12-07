@@ -200,7 +200,6 @@ API replica and its counters reset when that replica restarts.
 | AUTH_SESSION_TTL | 168h |
 | AUTH_COOKIE_SECURE | true |
 | AUTH_ALLOWED_ORIGINS | http://localhost:3001,http://localhost:5173 |
-| AUTH_ALLOW_LEGACY_LOG_ACCESS | false |
 | AUTH_SESSION_TOUCH_INTERVAL | 5m |
 | AUTH_HASH_MAX_CONCURRENCY | 2 |
 | AUTH_LOGIN_IP_ATTEMPTS / AUTH_LOGIN_IP_WINDOW | 10 / 1m |
@@ -267,14 +266,15 @@ RUN_ORACLE_AUTH_INTEGRATION=1 go test -count=1 -v \
   -run '^TestOracleAuthentication$' ./internal/database/migration
 ```
 
-## Temporary legacy log access
+## Organization access
 
-`GET /api/health` remains public with its existing response. The logs table
-has no tenant isolation. `/api/logs` denies access by default. For isolated
-development only, set `AUTH_ALLOW_LEGACY_LOG_ACCESS=true` to preserve the
-legacy log query and response contract behind a valid session. Anyone with a
-valid account can read every legacy log in that mode. Keep the setting off in
-shared or public deployments and remove it when tenant-aware authorization
-is available. The current React dashboard has no authentication flow, so its
-log requests may fail until frontend authentication and tenant access are
-integrated.
+Use the session cookie with the [organization API](organizations.md). Access
+is based on the current organization membership and its [role](rbac.md).
+Organization writes recheck the actor account and session under Oracle locks.
+Read requests already authorized can complete after a concurrent revocation.
+
+`GET /api/health` remains public. `/api/logs` is permanently removed and a
+GET returns 410 with `LEGACY_ENDPOINT_REMOVED`. Historical and newly ingested
+logs remain unassigned and are excluded from organization-scoped reads. The
+current React dashboard requires authentication and organization integration.
+API-key authentication and tenant-aware ingestion are not implemented.
