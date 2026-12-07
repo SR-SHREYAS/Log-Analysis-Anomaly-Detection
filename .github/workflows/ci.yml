@@ -1,6 +1,7 @@
 name: Log Analysis & Anomaly Detection System — CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -24,11 +25,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: backend/go.sum
       - name: go vet
-        working-directory: ingestion-service
+        working-directory: backend
         run: go vet ./...
       - name: gofmt check
-        working-directory: ingestion-service
+        working-directory: backend
         run: |
           if [ -n "$(gofmt -s -d .)" ]; then
             gofmt -s -d .
@@ -67,12 +69,12 @@ jobs:
       - run: npm run lint
 
   test-go:
-    name: Test Ingestion Service (Go)
+    name: Test backend (Go)
     needs: lint-go
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: ingestion-service
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
 
@@ -80,6 +82,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: backend/go.sum
 
       - name: Download dependencies
         run: go mod download
@@ -87,11 +90,14 @@ jobs:
       - name: Run tests
         run: go test -v -race -coverprofile=coverage.out ./...
 
+      - name: Build Go entry points
+        run: go build ./cmd/api ./cmd/ingestion ./cmd/migrate ./cmd/userctl
+
       - name: Upload coverage
         uses: actions/upload-artifact@v4
         with:
           name: go-coverage
-          path: ingestion-service/coverage.out
+          path: backend/coverage.out
 
   test-python:
     name: Test Processing Service (Python)
@@ -117,8 +123,40 @@ jobs:
       - name: Run tests with coverage
         run: pytest test_processor.py -v --tb=short --cov=processor --cov-report=term
 
+  test-oracle-migrations:
+    name: Test migrations, authentication, organizations and dashboard on live Oracle
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install -r processing-service/requirements.txt
+      - name: Start isolated Oracle and run the integration suite
+        env:
+          COMPOSE_PROJECT_NAME: sentinel-migration-ci-${{ github.run_id }}
+          ORACLE_CONNECT_STRING: 127.0.0.1:1521/FREEPDB1
+          MIGRATION_TEST_PYTHON: python
+        run: |
+          export ORACLE_DB_PASSWORD="OracleA1_$(openssl rand -hex 12)"
+          export ORACLE_APP_PASSWORD="OracleA1_$(openssl rand -hex 12)"
+          export MIGRATION_TEST_SYS_PASSWORD="$ORACLE_DB_PASSWORD"
+          export ORACLE_DATA_VOLUME="${COMPOSE_PROJECT_NAME}-oracle-${GITHUB_RUN_ATTEMPT}"
+          docker volume create "$ORACLE_DATA_VOLUME"
+          trap 'docker compose down --timeout 60 && docker volume rm "$ORACLE_DATA_VOLUME"' EXIT
+          ORACLE_FRESH_INSTALL=1 docker compose up -d --wait --wait-timeout 600 oracle
+          docker compose --parallel 1 build migrate
+          docker compose run --rm --no-deps migrate up
+          make test-oracle
+
   test-node:
-    name: Test Dashboard (Node.js)
+    name: Test and Build React Dashboard
     needs: lint-js
     runs-on: ubuntu-latest
     defaults:
@@ -137,8 +175,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run tests
-        run: npm test
+      - name: Run frontend tests and build
+        run: npm test && npm run build
 
   validate-images:
     name: Validate Dockerfiles
@@ -154,7 +192,15 @@ jobs:
       - name: Install test dependency
         run: pip install pytest
 
-      - name: Validate Dockerfiles
+      - name: Validate Compose and Oracle bootstrap
+        env:
+          ORACLE_DATA_VOLUME: ci-compose-validation
+          ORACLE_DB_PASSWORD: ci-compose-validation
+          ORACLE_APP_PASSWORD: ci-compose-validation
+        run: |
+          docker compose config --quiet
+          bash -n db/init/01_schema.sh
+      - name: Run infrastructure checks
         run: pytest tests/integration/test_docker_build.py -v --tb=short
 
   build-images:
@@ -164,9 +210,10 @@ jobs:
     strategy:
       matrix:
         service:
-          - { name: ingestion-service, context: ./ingestion-service, health_port: 8080, health_path: /healthz }
-          - { name: processing-service, context: ./processing-service, health_port: 8002, health_path: /healthz }
-          - { name: dashboard, context: ./dashboard, health_port: 3001, health_path: /api/health }
+          - { name: ingestion-service, context: ./backend, dockerfile: ./backend/Dockerfile }
+          - { name: processing-service, context: ./processing-service, dockerfile: ./processing-service/Dockerfile }
+          - { name: dashboard, context: ., dockerfile: ./dashboard/Dockerfile }
+          - { name: migrate, context: ., dockerfile: ./backend/Dockerfile.migrate }
     steps:
       - uses: actions/checkout@v4
 
@@ -177,6 +224,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.service.context }}
+          file: ${{ matrix.service.dockerfile }}
           push: false
           tags: log-analysis-anomaly-detection/${{ matrix.service.name }}:ci-${{ github.sha }}
           cache-from: type=gha

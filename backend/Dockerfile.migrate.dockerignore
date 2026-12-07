@@ -1,0 +1,12 @@
+**
+!backend/
+!backend/go.mod
+!backend/go.sum
+!backend/cmd/
+!backend/cmd/migrate/
+!backend/cmd/migrate/**
+!backend/internal/
+!backend/internal/**
+!db/
+!db/migrations/
+!db/migrations/**

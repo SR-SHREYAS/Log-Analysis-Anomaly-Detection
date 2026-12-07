@@ -15,17 +15,18 @@ dashboard/.env.local
 # GitNexus
 .gitnexus
 AGENTS.md
+!/AGENTS.md
 CLAUDE.md
 
 # Claude Code
 .claude/
 
 # Go / Ingestion
-ingestion-service/bin/
-ingestion-service/tmp/
-ingestion-service/ingestion-server
-ingestion-service/ingestion_server.exe
-ingestion-service/ingestion-service
+backend/bin/
+backend/tmp/
+backend/ingestion-server
+backend/ingestion_server.exe
+backend/ingestion
 
 # Python / Processing
 processing-service/venv/
@@ -68,7 +69,21 @@ coverage/
 # Locally retained legacy material, deliberately excluded from releases.
 /aws/
 /k8s/
-/docs/
+/docs/*
+!/docs/api/
+/docs/api/*
+!/docs/api/authentication.md
+!/docs/api/organizations.md
+!/docs/api/rbac.md
+!/docs/api/openapi.yaml
+!/docs/development/
+/docs/development/*
+!/docs/development/backend-build-progress.md
+!/docs/development/frontend-contract.md
+!/docs/development/resource-management.md
+!/docs/database/
+/docs/database/*
+!/docs/database/migrations.md
 /CHANGELOG.md
 /cliff.toml
 /CODE_OF_CONDUCT.md
