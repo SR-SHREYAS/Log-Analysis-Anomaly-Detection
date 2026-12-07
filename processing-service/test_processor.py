@@ -133,7 +133,7 @@ def test_run_ai_analysis_cooldown():
 
 
 def test_run_ai_analysis_ollama_returns_normal():
-    """When Ollama returns 'Normal', anomaly should be cleared."""
+    """When Ollama returns 'Normal', the detector outcome is preserved."""
     log_data = {"service": "test"}
     past_failure = time.time() - OLLAMA_COOLDOWN_SEC - 10  # well past cooldown
 
@@ -144,8 +144,8 @@ def test_run_ai_analysis_ollama_returns_normal():
         is_anom, summary, new_failure = run_ai_analysis(
             "some info log", log_data, past_failure
         )
-    assert is_anom is False
-    assert summary == "Normal"
+    assert is_anom is True
+    assert "Unavailable" in summary
     assert new_failure == past_failure
 
 
@@ -438,3 +438,72 @@ def test_persist_log_raises_after_bounded_failures(monkeypatch):
     with pytest.raises(DatabaseWriteError):
         persist_log(pool, {"kafka_topic": "raw-logs", "kafka_partition": 0, "kafka_offset": 1})
     assert pool.acquire.call_count == 3
+
+
+def test_versioned_event_is_scoped_and_never_falls_back():
+    import json
+    from uuid import uuid4
+
+    event_id, org_id, key_id = uuid4(), uuid4(), uuid4()
+    envelope = {
+        "schema_version": 1,
+        "event_id": str(event_id),
+        "organization_id": str(org_id),
+        "api_key_id": str(key_id),
+        "accepted_at": "2026-12-07T12:00:00.123456789Z",
+        "log": {"service": "api", "level": "ERROR", "message": "Connection failed", "labels": {"role": "primary"}},
+    }
+    event = processor.parse_event(json.dumps(envelope))
+    assert event.organization_id == org_id
+    assert event.api_key_id == key_id
+    assert event.event_id == event_id
+    assert event.accepted_at.microsecond == 123456
+    for invalid in (
+        dict(envelope, schema_version=True),
+        dict(envelope, schema_version=2),
+        dict(envelope, organization_id="missing"),
+        {"organization_id": str(org_id), **envelope["log"]},
+    ):
+        with pytest.raises(processor.InvalidEvent):
+            processor.parse_event(json.dumps(invalid))
+    assert processor.parse_event(json.dumps(envelope["log"])).organization_id is None
+
+
+def test_commit_advances_only_the_persisted_record_partition():
+    from types import SimpleNamespace
+
+    consumer = MagicMock()
+    record = SimpleNamespace(topic="raw-logs", partition=1, offset=42)
+    processor.commit_record(consumer, record)
+    positions, = consumer.commit.call_args.args
+    assert positions == {processor.TopicPartition("raw-logs", 1): processor.OffsetAndMetadata(43, None)}
+
+
+def test_processing_context_isolates_overlapping_services_and_evicts(tmp_path):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    contexts = processor.ProcessingContexts(3, 120, tmp_path)
+    org_a, org_b = uuid4(), uuid4()
+    same_service = {"service": "payments"}
+    a = processor.IngestionEvent(same_service, org_a)
+    b = processor.IngestionEvent(same_service, org_b)
+    legacy = processor.IngestionEvent(same_service)
+    state_a, state_b, state_legacy = (contexts.get(event, 0) for event in (a, b, legacy))
+    for i in range(16):
+        for state, org, rate, text in ((state_a, org_a, 1, "slow"), (state_b, org_b, 60, "fast")):
+            event = processor.IngestionEvent(same_service, org, accepted_at=datetime.fromtimestamp(1000 + i / rate, timezone.utc))
+            state.detect(event, text, 1000 + i / rate)
+    assert state_a.miner is not state_b.miner
+    assert state_a.history[-1][0] == pytest.approx(1)
+    assert state_b.history[-1][0] == pytest.approx(60, rel=1e-4)
+    assert not state_legacy.history
+    assert state_a.model is not None and state_b.model is not None and state_a.model is not state_b.model
+    assert state_a.path != state_b.path and state_a.path.is_file() and state_b.path.is_file()
+    contexts.get(processor.IngestionEvent(same_service, uuid4()), 1)
+    assert len(contexts.active) == 3
+    restored = contexts.get(a, 2)
+    assert restored is not state_a and restored.model is not None
+    assert not restored.history
+    contexts.get(b, 123)
+    assert len(contexts.active) == 1

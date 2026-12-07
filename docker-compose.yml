@@ -1,3 +1,4 @@
+name: log-analysis-anomaly-detection
 
 services:
   # -----------------------------------------------------------
@@ -16,8 +17,7 @@ services:
     image: confluentinc/cp-kafka:7.3.0
     depends_on: [zookeeper]
     ports:
-      - "9092:9092"   # internal (container-to-container)
-      - "9093:9093"   # external (host-to-container)
+      - "127.0.0.1:9093:9093" # trusted local development clients only
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
@@ -44,6 +44,23 @@ services:
       ORACLE_PWD: ${ORACLE_DB_PASSWORD:?set ORACLE_DB_PASSWORD in the ignored .env file}
       ORACLE_APP_USER: ${ORACLE_USER:-sentinel_app}
       ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:?set ORACLE_APP_PASSWORD in the ignored .env file}
+      ORACLE_FRESH_INSTALL: ${ORACLE_FRESH_INSTALL:-0}
+    command:
+      - /bin/bash
+      - -ec
+      - |
+        data="$${ORACLE_BASE}/oradata"
+        if [ -f "$$data/.$${ORACLE_SID}$${CHECKPOINT_FILE_EXTN}" ]; then
+          unset ORACLE_PWD
+        else
+          if [ "$$ORACLE_FRESH_INSTALL" != 1 ] || [ -n "$$(ls -A "$$data")" ]; then
+            echo "Select an initialized Oracle volume or explicitly provision an empty volume." >&2
+            exit 1
+          fi
+          mkdir -p /opt/oracle/scripts/startup
+          ln -sf /opt/oracle/scripts/sentinel-init/01_schema.sh /opt/oracle/scripts/startup/01_schema.sh
+        fi
+        exec "$$SCRIPT_BASE_DIR/$$RUN_FILE"
     healthcheck:
       test: ["CMD-SHELL", "printf 'WHENEVER SQLERROR EXIT SQL.SQLCODE\\n%s\\nEXIT\\n' \"SELECT 1 / COUNT(*) FROM user_tab_privs_recd WHERE owner = 'SYS' AND table_name = 'DBMS_LOCK' AND privilege = 'EXECUTE';\" | sqlplus -L -s \"$$ORACLE_APP_USER\"/\"$$ORACLE_APP_PASSWORD\"@//localhost:1521/FREEPDB1 >/dev/null 2>&1 || exit 1"]
       interval: 15s
@@ -51,9 +68,14 @@ services:
       retries: 20
       start_period: 5m
     volumes:
-      - oracle_data:/opt/oracle/oradata
+      - type: volume
+        source: oracle_data
+        target: /opt/oracle/oradata
+        volume:
+          nocopy: true
       # :Z gives the Oracle container access on Fedora SELinux hosts.
-      - ./db/init:/opt/oracle/scripts/startup:ro,Z
+      - ./db/init:/opt/oracle/scripts/sentinel-init:ro,Z
+    stop_grace_period: 60s
     restart: unless-stopped
 
   migrate:
@@ -100,10 +122,23 @@ services:
     ports: ["8080:8080"]
     environment:
       KAFKA_BROKER: kafka:9092
+      KAFKA_LOG_TOPIC: ${KAFKA_LOG_TOPIC:-raw-logs}
       LISTEN_ADDR: ":8080"
+      ORACLE_USER: ${ORACLE_USER:-sentinel_app}
+      ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:?set ORACLE_APP_PASSWORD in the ignored .env file}
+      ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
+      ORACLE_POOL_MIN: ${ORACLE_POOL_MIN:-1}
+      ORACLE_POOL_MAX: ${ORACLE_POOL_MAX:-4}
+      ORACLE_CONNECT_TIMEOUT: ${ORACLE_CONNECT_TIMEOUT:-10s}
+      ORACLE_QUERY_TIMEOUT: ${ORACLE_QUERY_TIMEOUT:-10s}
+      INGEST_KEY_RATE_ATTEMPTS: ${INGEST_KEY_RATE_ATTEMPTS:-1200}
+      INGEST_KEY_RATE_WINDOW: ${INGEST_KEY_RATE_WINDOW:-1m}
+      INGEST_KEY_TOUCH_SECONDS: ${INGEST_KEY_TOUCH_SECONDS:-300}
     depends_on:
       kafka:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   processing-service:
@@ -114,6 +149,8 @@ services:
       - "8002:8002"
     environment:
       KAFKA_BROKER: kafka:9092
+      KAFKA_LOG_TOPIC: ${KAFKA_LOG_TOPIC:-raw-logs}
+      KAFKA_PROCESSOR_GROUP: ${KAFKA_PROCESSOR_GROUP:-sentinel-processor}
       ORACLE_USER: ${ORACLE_USER:-sentinel_app}
       ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:?set ORACLE_APP_PASSWORD in the ignored .env file}
       ORACLE_CONNECT_STRING: oracle:1521/FREEPDB1
@@ -122,7 +159,9 @@ services:
       OLLAMA_HOST: http://ollama:11434
       OLLAMA_MODEL: llama3.2:1b
       OLLAMA_REQUEST_TIMEOUT: 30
-      MODEL_PATH: /app/data/isolation_forest.joblib
+      MODEL_DIR: /app/data
+      PROCESSOR_MAX_CONTEXTS: ${PROCESSOR_MAX_CONTEXTS:-128}
+      PROCESSOR_IDLE_CONTEXT_SECONDS: ${PROCESSOR_IDLE_CONTEXT_SECONDS:-900}
     volumes:
       - processing_model_data:/app/data
     depends_on:
@@ -130,8 +169,6 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-      ollama:
-        condition: service_healthy
     restart: unless-stopped
 
   ollama:
@@ -161,6 +198,12 @@ services:
       ORACLE_IDLE_TIMEOUT: ${ORACLE_IDLE_TIMEOUT:-60s}
       ORACLE_CONNECT_TIMEOUT: ${ORACLE_CONNECT_TIMEOUT:-10s}
       ORACLE_QUERY_TIMEOUT: ${ORACLE_QUERY_TIMEOUT:-10s}
+      LOG_CURSOR_SECRET: ${LOG_CURSOR_SECRET:-}
+      OLLAMA_HOST: http://ollama:11434
+      WEBMORPH_LLM_ENABLED: ${WEBMORPH_LLM_ENABLED:-false}
+      WEBMORPH_INTENT_MODEL: ${WEBMORPH_INTENT_MODEL:-llama3.2:1b}
+      WEBMORPH_INTENT_TIMEOUT: ${WEBMORPH_INTENT_TIMEOUT:-2s}
+      WEBMORPH_TABLET_COLUMNS: ${WEBMORPH_TABLET_COLUMNS:-6}
       # The loopback-only Compose dashboard uses local HTTP.
       AUTH_REGISTRATION_ENABLED: "${AUTH_REGISTRATION_ENABLED:-false}"
       AUTH_SESSION_TTL: "${AUTH_SESSION_TTL:-168h}"
@@ -184,6 +227,8 @@ volumes:
   zookeeper_log:
   kafka_data:
   oracle_data:
+    external: true
+    name: ${ORACLE_DATA_VOLUME:?Select an existing authoritative Oracle volume}
   grafana_data:
   ollama_data:
   processing_model_data:

@@ -70,7 +70,7 @@ func TestOracleAuthentication(t *testing.T) {
 		db, oracleCfg := createOracleTestSchema(t, ctx, admin)
 		t.Setenv("MIGRATIONS_DIR", productionMigrations)
 		requireCLI(t, ctx, "up", 0, "000010 enforce_single_owner APPLIED")
-		requireCLI(t, ctx, "version", 0, "000010")
+		requireCLI(t, ctx, "version", 0, "000015")
 		seedAuthLog(t, ctx, db)
 		first := liveAuthRouter(t, db, repository.NewAuth(db), true)
 		mary := liveRegisterBody("MARY@example.test")
@@ -322,7 +322,7 @@ func liveAuthRouter(t *testing.T, db *sql.DB, repo service.AuthRepository, regis
 	return liveRouterWithOrganizations(t, db, repo, registration, service.NewOrganizations(repository.NewOrganizations(db), 5*time.Second))
 }
 
-func liveRouterWithOrganizations(t *testing.T, db *sql.DB, repo service.AuthRepository, registration bool, orgs handler.OrganizationService) http.Handler {
+func liveRouterWithOrganizations(t *testing.T, db *sql.DB, repo service.AuthRepository, registration bool, orgs handler.OrganizationService, extensions ...router.ScopedRoutes) http.Handler {
 	t.Helper()
 	hasher, err := auth.NewPasswordHasher(2)
 	if err != nil {
@@ -336,7 +336,7 @@ func liveRouterWithOrganizations(t *testing.T, db *sql.DB, repo service.AuthRepo
 	dashboard := service.NewDashboard(repository.NewDashboard(db), func(ctx context.Context) error {
 		return database.CheckReady(ctx, db)
 	}, time.Second)
-	return router.NewDashboard(handler.NewDashboard(dashboard), nil, authSvc, cfg, orgs)
+	return router.NewDashboard(handler.NewDashboard(dashboard), nil, authSvc, cfg, orgs, extensions...)
 }
 
 func liveRegisterBody(email string) string {

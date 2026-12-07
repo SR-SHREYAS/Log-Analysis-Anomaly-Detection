@@ -2,6 +2,7 @@ package observability
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -13,10 +14,14 @@ type Metrics struct {
 	logsDLQTotal          *prometheus.CounterVec
 	dlqWriteFailuresTotal *prometheus.CounterVec
 	handler               http.Handler
+	keyAuth               *prometheus.CounterVec
+	ingest                *prometheus.CounterVec
 }
 
 func New(registerer prometheus.Registerer, gatherer prometheus.Gatherer) *Metrics {
 	m := &Metrics{
+		keyAuth: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "api_key_authentication_total", Help: "Ingestion API key authentication outcomes"}, []string{"outcome"}),
+		ingest:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ingestion_requests_total", Help: "Ingestion request outcomes by HTTP status"}, []string{"status"}),
 		logsIngested: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "logs_ingested_total",
@@ -47,7 +52,7 @@ func New(registerer prometheus.Registerer, gatherer prometheus.Gatherer) *Metric
 			[]string{"service"},
 		),
 	}
-	registerer.MustRegister(m.logsIngested, m.ingestionLatency, m.logsDLQTotal, m.dlqWriteFailuresTotal)
+	registerer.MustRegister(m.logsIngested, m.ingestionLatency, m.logsDLQTotal, m.dlqWriteFailuresTotal, m.keyAuth, m.ingest)
 	m.handler = promhttp.InstrumentMetricHandler(registerer, promhttp.HandlerFor(gatherer, promhttp.HandlerOpts{}))
 	return m
 }
@@ -71,3 +76,6 @@ func (m *Metrics) DLQWriteFailed(service string) {
 func (m *Metrics) LogSentToDLQ(service string) {
 	m.logsDLQTotal.WithLabelValues(service, "retry_exhaustion").Inc()
 }
+
+func (m *Metrics) KeyAuthOutcome(outcome string) { m.keyAuth.WithLabelValues(outcome).Inc() }
+func (m *Metrics) IngestOutcome(status int)      { m.ingest.WithLabelValues(strconv.Itoa(status)).Inc() }

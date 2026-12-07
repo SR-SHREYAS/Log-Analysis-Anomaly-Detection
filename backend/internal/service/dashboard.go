@@ -48,21 +48,29 @@ func (svc *Dashboard) Logs(ctx context.Context, organizationID uuid.UUID, size *
 
 	logs := make([]dto.DashboardLog, 0, len(rows))
 	for _, row := range rows {
-		logs = append(logs, dto.DashboardLog{
-			ID:                 row.ID,
-			Message:            stringOr(row.Message, ""),
-			Service:            stringOr(row.Service, "unknown"),
-			Level:              stringOr(row.Level, "unknown"),
-			TraceID:            stringOr(row.TraceID, ""),
-			Host:               stringOr(row.Host, ""),
-			TimestampLog:       numberOrNull(row.TimestampLog),
-			IsAnomaly:          row.IsAnomaly,
-			AIExplanation:      stringOr(row.AIExplanation, "Normal"),
-			ClusterID:          numberOrNull(row.ClusterID),
-			TimestampProcessed: row.TimestampProcessed,
-		})
+		logs = append(logs, dashboardDTO(row))
 	}
 	return logs, nil
+}
+
+func dashboardDTO(row model.DashboardLog) dto.DashboardLog {
+	return dto.DashboardLog{
+		ID:                 row.ID,
+		Message:            stringOr(row.Message, ""),
+		Service:            stringOr(row.Service, "unknown"),
+		Level:              stringOr(row.Level, "unknown"),
+		TraceID:            stringOr(row.TraceID, ""),
+		Host:               stringOr(row.Host, ""),
+		TimestampLog:       numberOrNull(row.TimestampLog),
+		IsAnomaly:          row.IsAnomaly,
+		AIExplanation:      stringOr(row.AIExplanation, "Normal"),
+		ClusterID:          numberOrNull(row.ClusterID),
+		TimestampProcessed: row.TimestampProcessed,
+		IngestionEventID:   row.IngestionEventID,
+		APIKeyID:           row.APIKeyID,
+		AcceptedAt:         row.AcceptedAt,
+		Labels:             row.Labels,
+	}
 }
 
 func stringOr(value sql.NullString, fallback string) string {

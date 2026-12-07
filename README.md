@@ -15,6 +15,11 @@ HTTP producer -> Go ingestion -> Kafka -> Python processor -> Oracle Database Fr
 
 Prometheus collects service metrics and Grafana provides the supplied overview.
 The supported deployment is the Docker Compose stack in this repository.
+Ingestion resolves each API key to an organization. The processor persists the
+trusted organization and key IDs from versioned Kafka events and keeps
+detector and template state scoped to each organization and service. The Go
+dashboard API checks the signed-in user's organization membership and
+permissions for reads, analytics, and WebMorph composition.
 
 ## Prerequisites
 
@@ -25,19 +30,15 @@ The production dashboard image uses Node.js only during the React build.
 
 ## Start the application
 
-```bash
-cp .env.example .env
-# Set secure values for ORACLE_DB_PASSWORD and ORACLE_APP_PASSWORD in .env.
-
-docker compose up -d --build
-docker compose exec ollama ollama pull llama3.2:1b
-docker compose ps
-```
+Follow the [resource policy](docs/development/resource-management.md) to select
+and verify the external Oracle volume before starting the canonical Compose
+project. Follow its separate first-install procedure for a new deployment.
+Keep the existing ignored `.env` and credentials for a retained database.
 
 The first Oracle start takes several minutes. Oracle bootstraps the application
 account, tablespace and grants. The one-shot `migrate` service then applies the
-versioned SQL files in `db/migrations/`. The dashboard and processor wait for
-it to exit successfully. On an existing volume, version 1 is recorded after
+versioned SQL files in `db/migrations/`. Ingestion, dashboard and processor wait
+for it to exit successfully. On an existing legacy volume, version 1 is recorded after
 the runner verifies the legacy history marker and `logs` schema. See the
 [Oracle migration guide](docs/database/migrations.md).
 
@@ -54,6 +55,7 @@ Oracle is bound only to `127.0.0.1:1521`; Ollama remains on host port `11435`.
 
 ```bash
 curl -X POST http://localhost:8080/ingest \
+  -H "Authorization: Bearer ${INGESTION_API_KEY:?Set the organization ingestion key}" \
   -H 'Content-Type: application/json' \
   -d '{"service":"checkout","level":"error","message":"database connection refused"}'
 ```
@@ -68,17 +70,18 @@ See the [organization API](docs/api/organizations.md) and the
 [fixed role-permission matrix](docs/api/rbac.md).
 
 `/api/logs` has been permanently removed and returns 410 with
-`LEGACY_ENDPOINT_REMOVED` for GET. Historical logs remain unassigned.
-The existing ingestion and processor continue producing unassigned logs.
-Organization-scoped APIs exclude all unassigned rows. The React dashboard
-requires subsequent authentication and organization integration. API-key
-authentication and tenant-aware ingestion are not implemented.
+`LEGACY_ENDPOINT_REMOVED` for GET. Historical unassigned logs remain in
+Oracle and are excluded by organization-scoped APIs. Owners and administrators
+issue ingestion keys through the scoped API. The React dashboard requires the
+frontend integration described in the [frontend contract](docs/development/frontend-contract.md)
+and [OpenAPI specification](docs/api/openapi.yaml).
 
 `GET /api/health` checks that the application account can query `logs`. It
 returns HTTP 503 when Oracle or the schema is unavailable. The API checks
 readiness before it starts listening.
 
-Run the included end-to-end demonstration after the stack is healthy:
+Run the included demonstration with an issued test key in
+`INGESTION_API_KEY` after the stack is healthy:
 
 ```bash
 python3 scripts/demo.py
@@ -91,7 +94,7 @@ application settings from the ignored `.env` file. Use a shell-compatible
 `.env` when sourcing it.
 
 ```bash
-docker compose up -d --wait oracle
+docker compose up -d --no-build --wait --wait-timeout 240 oracle
 make migrate-up
 set -a
 . ./.env
@@ -133,7 +136,7 @@ assets and unknown API routes return HTTP 404.
 cd backend && go test -race ./...
 cd ../processing-service && python -m pytest -q
 cd ../dashboard && npm ci && npm run lint && npm test && npm run build
-cd .. && docker compose config --quiet
+cd .. && ORACLE_DATA_VOLUME=compose-validation docker compose config --quiet
 python -m pytest tests/integration/test_docker_build.py
 ```
 
@@ -149,7 +152,7 @@ includes the opt-in integration suite and recovery procedure.
 `make up`, `make status`, `make test`, and `make lint` offer the same focused
 development tasks. Set `DOCKER_CONTEXT=desktop-linux` with Make to select
 Docker Desktop explicitly. CI verifies linting, tests, Dockerfile structure,
-and image builds. A manual workflow dispatch runs all four live Oracle suites.
+and image builds. A manual workflow dispatch runs the live Oracle suites.
 
 ## Repository contents
 

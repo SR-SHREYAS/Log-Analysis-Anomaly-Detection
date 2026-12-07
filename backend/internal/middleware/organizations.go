@@ -11,6 +11,8 @@ import (
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/auth"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/model"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/rbac"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/service"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/webmorph"
 )
 
 type OrganizationAuthorizer interface {
@@ -66,6 +68,11 @@ var organizationErrors = []struct {
 	err     error
 	problem APIError
 }{
+	{auth.ErrAPIKeyNotFound, apiError(404, "API_KEY_NOT_FOUND", "API key not found.")},
+	{auth.ErrAPIKeyInactive, apiError(409, "API_KEY_INACTIVE", "Only active, unexpired keys can be rotated.")},
+	{service.ErrLogNotFound, NotFound},
+	{webmorph.ErrPreferenceConflict, apiError(409, "PREFERENCE_REVISION_CONFLICT", "Reload preferences before saving.")},
+	{webmorph.ErrFeedbackLimited, RateLimited},
 	{auth.ErrValidation, ValidationError},
 	{auth.ErrUnauthenticated, Unauthenticated},
 	{rbac.ErrForbidden, Forbidden},

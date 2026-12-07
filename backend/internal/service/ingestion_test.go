@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/model"
+	"github.com/google/uuid"
 	"sync"
 	"testing"
 	"time"
@@ -16,7 +18,7 @@ type blockingPublisher struct {
 
 func (*blockingPublisher) Ping(context.Context) error { return nil }
 
-func (p *blockingPublisher) Publish(dto.LogEntry, []byte) {
+func (p *blockingPublisher) Publish(dto.IngestionEvent, []byte) {
 	<-p.release
 	p.published++
 }
@@ -26,9 +28,10 @@ func TestShutdownDrainsAcceptedLogsWithConcurrentIngest(t *testing.T) {
 	release := make(chan struct{})
 	publisher := &blockingPublisher{release: release}
 	ingestion := New(publisher, requests+1, 1)
+	identity := model.IngestionIdentity{OrganizationID: uuid.New(), APIKeyID: uuid.New()}
 	entry := dto.LogEntry{Service: "test-svc", Level: "info"}
 
-	if err := ingestion.Ingest(context.Background(), entry); err != nil {
+	if err := ingestion.Ingest(context.Background(), identity, entry); err != nil {
 		close(release)
 		t.Fatalf("enqueue before shutdown: %v", err)
 	}
@@ -41,7 +44,7 @@ func TestShutdownDrainsAcceptedLogsWithConcurrentIngest(t *testing.T) {
 		go func() {
 			ready.Done()
 			<-start
-			results <- ingestion.Ingest(context.Background(), entry)
+			results <- ingestion.Ingest(context.Background(), identity, entry)
 		}()
 	}
 	ready.Wait()
@@ -63,7 +66,7 @@ func TestShutdownDrainsAcceptedLogsWithConcurrentIngest(t *testing.T) {
 			t.Errorf("concurrent ingestion returned %v, want success or ErrShuttingDown", err)
 		}
 	}
-	if err := ingestion.Ingest(context.Background(), entry); err != ErrShuttingDown {
+	if err := ingestion.Ingest(context.Background(), identity, entry); err != ErrShuttingDown {
 		t.Errorf("ingestion after shutdown = %v, want ErrShuttingDown", err)
 	}
 

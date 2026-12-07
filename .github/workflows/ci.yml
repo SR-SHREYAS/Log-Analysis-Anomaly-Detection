@@ -147,8 +147,12 @@ jobs:
           export ORACLE_DB_PASSWORD="OracleA1_$(openssl rand -hex 12)"
           export ORACLE_APP_PASSWORD="OracleA1_$(openssl rand -hex 12)"
           export MIGRATION_TEST_SYS_PASSWORD="$ORACLE_DB_PASSWORD"
-          docker compose up -d --wait --wait-timeout 600 oracle
-          docker compose run --rm --build migrate up
+          export ORACLE_DATA_VOLUME="${COMPOSE_PROJECT_NAME}-oracle-${GITHUB_RUN_ATTEMPT}"
+          docker volume create "$ORACLE_DATA_VOLUME"
+          trap 'docker compose down --timeout 60 && docker volume rm "$ORACLE_DATA_VOLUME"' EXIT
+          ORACLE_FRESH_INSTALL=1 docker compose up -d --wait --wait-timeout 600 oracle
+          docker compose --parallel 1 build migrate
+          docker compose run --rm --no-deps migrate up
           make test-oracle
 
   test-node:
@@ -190,6 +194,7 @@ jobs:
 
       - name: Validate Compose and Oracle bootstrap
         env:
+          ORACLE_DATA_VOLUME: ci-compose-validation
           ORACLE_DB_PASSWORD: ci-compose-validation
           ORACLE_APP_PASSWORD: ci-compose-validation
         run: |

@@ -20,7 +20,7 @@ const (
 	dashboardLogs   = "/api/logs"
 )
 
-func NewDashboard(h *handler.Dashboard, frontend *os.Root, authentication handler.AuthService, cfg config.Auth, organizations handler.OrganizationService) http.Handler {
+func NewDashboard(h *handler.Dashboard, frontend *os.Root, authentication handler.AuthService, cfg config.Auth, organizations handler.OrganizationService, extensions ...ScopedRoutes) http.Handler {
 	r := gin.New()
 	_ = r.SetTrustedProxies(nil)
 	r.Use(gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, _ any) {
@@ -38,7 +38,7 @@ func NewDashboard(h *handler.Dashboard, frontend *os.Root, authentication handle
 	r.HEAD(dashboardHealth, h.Health)
 	authenticate := registerAuth(r, authentication, cfg)
 	if organizations != nil {
-		registerOrganizations(r, h, organizations, authenticate, cfg)
+		registerOrganizations(r, h, organizations, authenticate, cfg, extensions...)
 	}
 	removed := func(c *gin.Context) { middleware.Abort(c, middleware.LegacyEndpointRemoved) }
 	r.GET(dashboardLogs, removed)

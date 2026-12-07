@@ -19,6 +19,7 @@ import (
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/repository"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/router"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/service"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/webmorph"
 )
 
 func main() {
@@ -57,9 +58,23 @@ func run(ctx context.Context) error {
 	authentication := service.NewAuth(repository.NewAuth(db), hasher, cfg.Oracle.QueryTimeout,
 		cfg.Auth.SessionTTL, cfg.Auth.SessionTouchInterval)
 	organizations := service.NewOrganizations(repository.NewOrganizations(db), cfg.Oracle.QueryTimeout)
+	telemetry := service.NewTelemetry(repository.NewTelemetry(db), cfg.Oracle.QueryTimeout, os.Getenv("LOG_CURSOR_SECRET"))
+	webCfg, err := config.LoadWebmorph()
+	if err != nil {
+		return err
+	}
+	var provider *webmorph.Ollama
+	if webCfg.OllamaEnabled {
+		provider = webmorph.NewOllama(webCfg.OllamaHost, webCfg.IntentModel, webCfg.IntentTimeout)
+	}
+	interpreter := webmorph.NewInterpreter(provider)
+	registry, err := webmorph.NewRegistry()
+	if err != nil {
+		return err
+	}
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           router.NewDashboard(handler.NewDashboard(dashboard), frontend, authentication, cfg.Auth, organizations),
+		Handler:           router.NewDashboard(handler.NewDashboard(dashboard), frontend, authentication, cfg.Auth, organizations, router.TelemetryRoutes(handler.NewTelemetry(telemetry)), router.WebmorphRoutes(handler.NewWebmorph(interpreter, telemetry, registry, webmorph.NewComposer(registry, webCfg.TabletColumns), organizations))),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

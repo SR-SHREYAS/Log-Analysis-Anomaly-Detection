@@ -34,11 +34,18 @@ type Publisher struct {
 	writer    logWriter
 	dlqWriter messageWriter
 	metrics   *observability.Metrics
+	topic     string
 	sleep     func(time.Duration)
 }
 
 func NewPublisher(writer logWriter, dlqWriter messageWriter, metrics *observability.Metrics) *Publisher {
-	return &Publisher{writer: writer, dlqWriter: dlqWriter, metrics: metrics, sleep: time.Sleep}
+	return &Publisher{writer: writer, dlqWriter: dlqWriter, metrics: metrics, topic: logTopic, sleep: time.Sleep}
+}
+
+func NewTopicPublisher(broker, topic string, metrics *observability.Metrics) *Publisher {
+	publisher := NewPublisher(newWriter(broker, topic), newWriter(broker, topic+"-dlq"), metrics)
+	publisher.topic = topic
+	return publisher
 }
 
 func (p *Publisher) Ping(ctx context.Context) error {
@@ -50,7 +57,10 @@ func (p *Publisher) Ping(ctx context.Context) error {
 	return p.writer.Ping(ctx)
 }
 
-func (p *Publisher) Publish(entry dto.LogEntry, raw []byte) {
+func (p *Publisher) Publish(event dto.IngestionEvent, raw []byte) {
+	// The first 16 bytes are the UUID, followed by the exact UTF-8 service.
+	partitionKey := append(event.OrganizationID[:16:16], event.Log.Service...)
+	entry := event.Log
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
@@ -60,7 +70,7 @@ func (p *Publisher) Publish(entry dto.LogEntry, raw []byte) {
 		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 		writeStart := time.Now()
 		err := p.writer.WriteMessages(ctx, kafka.Message{
-			Key:   []byte(entry.Service),
+			Key:   partitionKey,
 			Value: raw,
 		})
 		writeDuration := time.Since(writeStart).Seconds()
@@ -76,13 +86,14 @@ func (p *Publisher) Publish(entry dto.LogEntry, raw []byte) {
 		log.Printf("kafka write attempt %d failed for service %s: %v", attempt+1, entry.Service, err)
 	}
 
-	p.publishToDLQ(entry, lastErr)
+	p.publishToDLQ(event, partitionKey, lastErr)
 }
 
-func (p *Publisher) publishToDLQ(entry dto.LogEntry, lastErr error) {
+func (p *Publisher) publishToDLQ(event dto.IngestionEvent, partitionKey []byte, lastErr error) {
+	entry := event.Log
 	payload := dto.DLQPayload{
-		OriginalLog:   entry,
-		OriginalTopic: logTopic,
+		Event:         event,
+		OriginalTopic: p.topic,
 		RetryCount:    maxRetries,
 		FailureReason: lastErr.Error(),
 		FailedAt:      time.Now().Unix(),
@@ -103,7 +114,7 @@ func (p *Publisher) publishToDLQ(entry dto.LogEntry, lastErr error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	err = p.dlqWriter.WriteMessages(ctx, kafka.Message{
-		Key:   []byte(entry.Service),
+		Key:   partitionKey,
 		Value: raw,
 	})
 	cancel()

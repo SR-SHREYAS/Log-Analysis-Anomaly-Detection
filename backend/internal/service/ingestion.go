@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/dto"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/model"
+	"github.com/google/uuid"
 )
 
 var (
@@ -20,11 +22,11 @@ var (
 
 type Publisher interface {
 	Ping(context.Context) error
-	Publish(dto.LogEntry, []byte)
+	Publish(dto.IngestionEvent, []byte)
 }
 
 type job struct {
-	entry dto.LogEntry
+	event dto.IngestionEvent
 	raw   []byte
 }
 
@@ -50,7 +52,7 @@ func New(publisher Publisher, queueCapacity, workerCount int) *Ingestion {
 		go func() {
 			defer s.workers.Done()
 			for job := range s.queue {
-				s.publisher.Publish(job.entry, job.raw)
+				s.publisher.Publish(job.event, job.raw)
 			}
 		}()
 	}
@@ -65,9 +67,10 @@ func (s *Ingestion) Health(ctx context.Context) error {
 	return s.publisher.Ping(ctx)
 }
 
-func (s *Ingestion) Ingest(ctx context.Context, entry dto.LogEntry) error {
+func (s *Ingestion) Ingest(ctx context.Context, identity model.IngestionIdentity, entry dto.LogEntry) error {
+	now := time.Now().UTC()
 	if entry.Timestamp == 0 {
-		entry.Timestamp = time.Now().Unix()
+		entry.Timestamp = now.Unix()
 	}
 
 	if err := s.Health(ctx); err != nil {
@@ -77,7 +80,16 @@ func (s *Ingestion) Ingest(ctx context.Context, entry dto.LogEntry) error {
 		return ErrBrokerUnavailable
 	}
 
-	raw, err := json.Marshal(entry)
+	if identity.OrganizationID == uuid.Nil || identity.APIKeyID == uuid.Nil {
+		return errors.New("missing verified ingestion identity")
+	}
+	id, err := uuid.NewRandom()
+	if err != nil {
+		return err
+	}
+	event := dto.IngestionEvent{Version: 1, ID: id, OrganizationID: identity.OrganizationID, APIKeyID: identity.APIKeyID,
+		AcceptedAt: now, Log: entry}
+	raw, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}
@@ -89,7 +101,7 @@ func (s *Ingestion) Ingest(ctx context.Context, entry dto.LogEntry) error {
 	}
 
 	select {
-	case s.queue <- job{entry: entry, raw: raw}:
+	case s.queue <- job{event: event, raw: raw}:
 		return nil
 	default:
 		return ErrQueueFull

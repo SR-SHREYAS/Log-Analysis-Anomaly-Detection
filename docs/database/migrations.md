@@ -62,11 +62,11 @@ history and runs `000001_initial_logs.sql` to create `logs`, the primary and
 Kafka-coordinate uniqueness constraints, the anomaly check and the existing
 descending index. The runner then applies versions 2 and 3 for the
 [authentication tables](../api/authentication.md). Existing versioned schemas
-apply the pending versions in order and preserve log data. The dashboard and
-processor wait for the runner to exit successfully. Ingestion depends on Kafka
-health.
+apply the pending versions in order and preserve log data. The dashboard,
+processor and ingestion service wait for the runner to exit successfully.
+Ingestion also depends on Kafka health.
 
-The current schema version is `000010`.
+The current release schema version is `000015`.
 
 | Version | Change |
 | --- | --- |
@@ -77,10 +77,16 @@ The current schema version is `000010`.
 | `000008` | Add organization audit events, JSON metadata validation and listing/denial indexes |
 | `000009` | Add nullable `LOGS.ORGANIZATION_ID`, its FK and `LOGS_ORG_NEWEST_IX` |
 | `000010` | Add `MEMBERSHIPS_ACTIVE_OWNER_UK` to prevent duplicate active owners |
+| `000011` | Add API key metadata, hash-only secret persistence and organization lookups |
+| `000012` | Add versioned log event metadata, the organization/key FK and scoped event idempotency |
+| `000013` | Add revisioned user and organization WebMorph preferences |
+| `000014` | Add bounded feedback counters per user, organization, intent and component |
+| `000015` | Index scoped service, anomaly and trace predicates followed by event timestamp |
 
 Version `000009` leaves existing rows unassigned and leaves the existing
-Kafka-coordinate uniqueness constraint intact. The processor continues omitting
-`ORGANIZATION_ID` on insert. Organization-scoped reads exclude unassigned rows.
+Kafka-coordinate uniqueness constraint intact. The processor assigns trusted
+organization and API key IDs for authenticated v1 events. Recognized legacy
+events remain unassigned. Organization-scoped reads exclude unassigned rows.
 See the [organization schemas and contracts](../api/organizations.md).
 
 When the runner finds legacy history, it checks the original
@@ -116,8 +122,9 @@ that still needs reconciliation, `status` lists version 1 as pending and
 `version` reports `uninitialized`. The three read-only commands leave both
 history and application tables untouched, including on a fresh schema.
 
-For local development, use `docker compose up -d --wait oracle` and
-`make migrate-up`. To run outside Docker, export the existing
+For local development, follow the [volume selection and startup procedure](../development/resource-management.md),
+build the migration image when its inputs change and run `make migrate-up`.
+To run outside Docker, export the existing
 `ORACLE_USER`, `ORACLE_APP_PASSWORD` and `ORACLE_CONNECT_STRING` settings, then
 run `go run ./cmd/migrate up` from `backend/`. The driver keeps the existing
 fast-login workaround and uses one dedicated session per CLI invocation.
@@ -191,9 +198,9 @@ using the documented delimiters and test the release on a fresh database and
 an isolated copy of the expected existing schema. Review object and data
 changes before publishing. Follow-up fixes use a new version.
 
-Use an isolated test Oracle instance with the repository bootstrap applied.
-The migration, authentication and organization suites provision and clean up
-randomly named schemas using `MIGRATION_TEST_SYS_PASSWORD`. The dashboard
+Use a compatible Oracle instance with the repository bootstrap applied. The
+migration, authentication, organization and WebMorph suites provision and clean
+up randomly named schemas using `MIGRATION_TEST_SYS_PASSWORD`. The dashboard
 repository suite uses the already migrated application schema and verifies
 that an unmatched organization returns zero rows. Export
 `ORACLE_CONNECT_STRING`, `ORACLE_USER`, `ORACLE_APP_PASSWORD` and
@@ -211,6 +218,8 @@ RUN_ORACLE_AUTH_INTEGRATION=1 go test -count=1 -v \
   -run '^TestOracleAuthentication$' ./internal/database/migration
 RUN_ORACLE_ORGANIZATIONS_INTEGRATION=1 go test -count=1 -v \
   -run '^TestOracleOrganizations$' ./internal/database/migration
+RUN_ORACLE_WEBMORPH_INTEGRATION=1 go test -count=1 -v \
+  -run '^TestOracleWebmorph$' ./internal/database/migration
 RUN_ORACLE_INTEGRATION=1 go test -count=1 -v \
   -run '^TestDashboardRepositoryLiveOracle$' ./internal/repository
 ```

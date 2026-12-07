@@ -71,7 +71,11 @@ Oracle binds the authorized organization UUID to `LOGS.ORGANIZATION_ID`. The res
 
 A log provides `_id` (uppercase hexadecimal), `message`, `service`, `level`, `trace_id`, `host`, `timestamp_log`, `is_anomaly`, `ai_explanation`, `cluster_id` and `timestamp_processed`. Timestamps are numeric epoch seconds. The event timestamp and cluster ID may be null. Missing service and level default to `unknown`, missing explanation to `Normal`, and missing message, trace ID and host to empty strings.
 
-Historical logs remain unassigned. Existing ingestion and processing continue writing unassigned records. Rows with null `ORGANIZATION_ID` cannot be retrieved through the organization API. `/api/logs` has been permanently removed. GET, HEAD and OPTIONS receive 410, with code `LEGACY_ENDPOINT_REMOVED` on responses with a body. `GET /api/health` remains public and returns 200 `{"status":"ok"}` or 503 `{"status":"unhealthy","error":"Database unavailable"}`.
+Historical and recognized legacy logs remain unassigned. Authenticated ingestion assigns new events to the API key's organization. Rows with null `ORGANIZATION_ID` cannot be retrieved through the organization API. `/api/logs` has been permanently removed. GET, HEAD and OPTIONS receive 410, with code `LEGACY_ENDPOINT_REMOVED` on responses with a body. `GET /api/health` remains public and returns 200 `{"status":"ok"}` or 503 `{"status":"unhealthy","error":"Database unavailable"}`.
+
+For scoped API keys, log detail and cursor pagination, analytics, investigations,
+reports, and WebMorph, use the [frontend contract](../development/frontend-contract.md)
+and [OpenAPI specification](openapi.yaml).
 
 ## Audit events
 
@@ -86,6 +90,8 @@ The audit list is newest first by creation timestamp, then event ID descending. 
 | `membership.reactivated`, `membership.role_changed` | `membership` | `previous_role`, `new_role` |
 | `membership.removed`, `membership.left` | `membership` | `previous_role` |
 | `ownership.transferred` | `organization` | `previous_owner_membership_id`, `new_owner_membership_id` |
+| `api_key.created`, `api_key.revoked` | `api_key` | null |
+| `api_key.rotated` | `api_key` | `replacement_api_key_id` |
 
 Success uses the named resource's UUID as `resource_id`. Mutating state and writing its success audit record share one transaction. Audit insertion failure rolls back the mutation. No-op updates, same-role changes and repeat removals produce no success event.
 

@@ -12,7 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/auth"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/middleware"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/model"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	kafkago "github.com/segmentio/kafka-go"
 
@@ -70,6 +74,27 @@ func (m *mockWriter) getMsgs() []kafkago.Message {
 	return dst
 }
 
+var testKey, _, _, _ = auth.GenerateAPIKey()
+var testTenant = model.IngestionIdentity{OrganizationID: uuid.New(), APIKeyID: uuid.New()}
+
+type testIngestionKeys struct{}
+
+func (testIngestionKeys) Ready(context.Context) error                    { return nil }
+func (testIngestionKeys) Touch(context.Context, model.IngestionIdentity) {}
+func (testIngestionKeys) Authenticate(_ context.Context, key string) (model.IngestionIdentity, bool, error) {
+	if key != testKey {
+		return model.IngestionIdentity{}, false, auth.ErrInvalidAPIKey
+	}
+	return testTenant, false, nil
+}
+
+func ingestRequest(body string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+testKey)
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
 func newTestRouter(t *testing.T, writer *mockWriter) (*gin.Engine, *service.Ingestion) {
 	t.Helper()
 	cfg := config.Load()
@@ -85,7 +110,7 @@ func newTestRouter(t *testing.T, writer *mockWriter) (*gin.Engine, *service.Inge
 			t.Error(err)
 		}
 	})
-	return router.New(handler.New(ingestion, config.MaxBodySize), metrics.Handler()), ingestion
+	return router.New(handler.New(ingestion, config.MaxBodySize, testIngestionKeys{}, middleware.NewRateLimiter(config.RateLimit{Attempts: 1000, Window: time.Minute}), metrics), metrics.Handler()), ingestion
 }
 
 func TestHandleIngest_Success(t *testing.T) {
@@ -93,7 +118,7 @@ func TestHandleIngest_Success(t *testing.T) {
 	engine, _ := newTestRouter(t, mw)
 
 	body := `{"service":"test-svc","level":"info","message":"hello world"}`
-	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req := ingestRequest(body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -117,7 +142,7 @@ func TestHandleIngest_InvalidJSON(t *testing.T) {
 	engine, _ := newTestRouter(t, mw)
 
 	body := `not json at all`
-	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req := ingestRequest(body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -133,7 +158,7 @@ func TestHandleIngest_MissingService(t *testing.T) {
 	engine, _ := newTestRouter(t, mw)
 
 	body := `{"level":"info","message":"hello"}`
-	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req := ingestRequest(body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -155,7 +180,7 @@ func TestHandleIngest_MissingLevel(t *testing.T) {
 	engine, _ := newTestRouter(t, mw)
 
 	body := `{"service":"test-svc","message":"hello"}`
-	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req := ingestRequest(body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -201,7 +226,7 @@ func TestHandleIngest_RejectsMetadataTooLargeForOracle(t *testing.T) {
 				body = fmt.Sprintf(`{"service":"test-svc","level":"%s","message":"hello"}`, tt.value)
 			}
 
-			req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+			req := ingestRequest(body)
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 			engine.ServeHTTP(rec, req)
@@ -232,7 +257,7 @@ func TestHandleIngest_QueueFull_429(t *testing.T) {
 	body := `{"service":"test-svc","level":"info","message":"hello"}`
 
 	// 1st request: worker consumes and blocks on WriteMessages
-	req1 := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req1 := ingestRequest(body)
 	req1.Header.Set("Content-Type", "application/json")
 	rec1 := httptest.NewRecorder()
 	engine.ServeHTTP(rec1, req1)
@@ -249,7 +274,7 @@ func TestHandleIngest_QueueFull_429(t *testing.T) {
 	}
 
 	// 2nd request: fills queue of capacity 1
-	req2 := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req2 := ingestRequest(body)
 	req2.Header.Set("Content-Type", "application/json")
 	rec2 := httptest.NewRecorder()
 	engine.ServeHTTP(rec2, req2)
@@ -258,7 +283,7 @@ func TestHandleIngest_QueueFull_429(t *testing.T) {
 	}
 
 	// 3rd request: queue is 100% full, returns 429
-	req3 := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req3 := ingestRequest(body)
 	req3.Header.Set("Content-Type", "application/json")
 	rec3 := httptest.NewRecorder()
 	engine.ServeHTTP(rec3, req3)
@@ -279,7 +304,7 @@ func TestHandleIngest_RejectsWhenKafkaUnavailable(t *testing.T) {
 	engine, _ := newTestRouter(t, mw)
 
 	body := `{"service":"test-svc","level":"info","message":"hello"}`
-	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req := ingestRequest(body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
@@ -297,7 +322,7 @@ func TestAsyncIngestion_EndToEnd(t *testing.T) {
 	engine, _ := newTestRouter(t, mw)
 
 	body := `{"service":"e2e-svc","level":"warn","message":"end to end test"}`
-	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req := ingestRequest(body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -317,7 +342,7 @@ func TestAsyncIngestion_EndToEnd(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	if string(msg.Key) != "e2e-svc" {
+	if string(msg.Key) != string(testTenant.OrganizationID[:])+"e2e-svc" {
 		t.Fatalf("expected message key 'e2e-svc', got %q", string(msg.Key))
 	}
 	if !strings.Contains(string(msg.Value), "end to end test") {
@@ -331,7 +356,7 @@ func TestHandleIngest_RequestBodyTooLarge(t *testing.T) {
 
 	largeMsg := strings.Repeat("x", (1<<20)+1024)
 	body := fmt.Sprintf(`{"service":"test-svc","level":"info","message":"%s"}`, largeMsg)
-	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req := ingestRequest(body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -396,7 +421,7 @@ func TestTimestampAutoFill(t *testing.T) {
 	engine, _ := newTestRouter(t, mw)
 
 	body := `{"service":"test-svc","level":"info","message":"no timestamp"}`
-	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req := ingestRequest(body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -415,15 +440,18 @@ func TestTimestampAutoFill(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	if string(msg.Key) != "test-svc" {
+	if string(msg.Key) != string(testTenant.OrganizationID[:])+"test-svc" {
 		t.Fatalf("expected key 'test-svc', got %q", string(msg.Key))
 	}
 
-	var entry dto.LogEntry
-	if err := json.Unmarshal(msg.Value, &entry); err != nil {
+	var event dto.IngestionEvent
+	if err := json.Unmarshal(msg.Value, &event); err != nil {
 		t.Fatalf("failed to unmarshal message: %v", err)
 	}
-	if entry.Timestamp == 0 {
+	if event.Version != 1 || event.ID.Version() != 4 || event.OrganizationID != testTenant.OrganizationID || event.APIKeyID != testTenant.APIKeyID {
+		t.Fatal("Kafka event did not carry verified identity")
+	}
+	if event.Log.Timestamp == 0 {
 		t.Error("expected non-zero timestamp auto-filled")
 	}
 }
@@ -439,7 +467,7 @@ func TestShutdown_NoSendOnClosedChannel(t *testing.T) {
 
 	// Incoming HTTP request during/after shutdown returns 503 Service Unavailable without panic
 	body := `{"service":"test-svc","level":"info","message":"during shutdown"}`
-	req := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	req := ingestRequest(body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -453,7 +481,7 @@ func TestShutdown_NoSendOnClosedChannel(t *testing.T) {
 func TestMetricsReportsPublishedLog(t *testing.T) {
 	engine, ingestion := newTestRouter(t, &mockWriter{})
 	body := `{"service":"metrics-svc","level":"warn","message":"published"}`
-	request := httptest.NewRequest(http.MethodPost, "/ingest", strings.NewReader(body))
+	request := ingestRequest(body)
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, request)
 	if response.Code != http.StatusAccepted {
@@ -475,6 +503,27 @@ func TestMetricsReportsPublishedLog(t *testing.T) {
 	} {
 		if !strings.Contains(response.Body.String(), want+"\n") {
 			t.Errorf("expected metric %s in response:\n%s", want, response.Body.String())
+		}
+	}
+}
+
+func TestIngestionRequiresKeyAndRejectsClientTenant(t *testing.T) {
+	engine, _ := newTestRouter(t, &mockWriter{})
+	for _, test := range []struct {
+		token, body string
+		status      int
+	}{
+		{"", `{"service":"app","level":"info"}`, 401},
+		{"Bearer sk_live_invalid", `{"service":"app","level":"info"}`, 401},
+		{"Bearer " + testKey, `{"service":"app","level":"info","organization_id":"fake"}`, 400},
+		{"Bearer " + testKey, `{"service":"app","level":"info","API_KEY_ID":"fake"}`, 400},
+	} {
+		req := ingestRequest(test.body)
+		req.Header.Set("Authorization", test.token)
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, req)
+		if response.Code != test.status {
+			t.Fatalf("got %d, want %d", response.Code, test.status)
 		}
 	}
 }

@@ -10,11 +10,17 @@ API_URL = os.getenv("INGESTION_URL", "http://localhost:8080/ingest")
 
 
 def send(level, message):
+    key = os.environ.get("INGESTION_API_KEY")
+    if not key:
+        raise SystemExit("Set INGESTION_API_KEY to an active organization ingestion key.")
     payload = json.dumps(
         {"service": "demo-service", "level": level, "message": message}
     ).encode()
     request = urllib.request.Request(
-        API_URL, data=payload, headers={"Content-Type": "application/json"}
+        API_URL, data=payload, headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {key}",
+        },
     )
     with urllib.request.urlopen(request, timeout=10) as response:
         print(f"{response.status}: {level.upper()} {message}")

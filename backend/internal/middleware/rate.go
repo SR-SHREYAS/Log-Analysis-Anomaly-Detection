@@ -37,6 +37,10 @@ func newRateLimiter(policy config.RateLimit, capacity int) *RateLimiter {
 	return &RateLimiter{policy: policy, capacity: capacity, buckets: make(map[string]*rateBucket)}
 }
 
+func (r *RateLimiter) RetryAfter(key string) int {
+	return secondsCeiling(r.retryAfter(key, time.Now))
+}
+
 // retryAfter consumes one attempt. A denied attempt never extends an existing window.
 func (r *RateLimiter) retryAfter(key string, clock func() time.Time) time.Duration {
 	r.mu.Lock()

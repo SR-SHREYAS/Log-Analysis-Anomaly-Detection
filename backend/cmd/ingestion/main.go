@@ -12,25 +12,41 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/config"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/database"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/handler"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/kafka"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/middleware"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/observability"
+	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/repository"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/router"
 	"github.com/SR-SHREYAS/Log-Analysis-Anomaly-Detection/ingestion-service/internal/service"
 )
 
 func main() {
-	cfg := config.Load()
-	metrics := observability.New(prometheus.DefaultRegisterer, prometheus.DefaultGatherer)
-	publisher := kafka.NewPublisher(kafka.NewLogWriter(cfg.KafkaBroker), kafka.NewDLQWriter(cfg.KafkaBroker), metrics)
-	ingestion := service.New(publisher, cfg.QueueCapacity, cfg.WorkerCount)
-	srv := &http.Server{
-		Addr:    cfg.ListenAddr,
-		Handler: router.New(handler.New(ingestion, config.MaxBodySize), metrics.Handler()),
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	cfg, err := config.LoadIngestion()
+	if err != nil {
+		log.Fatal(err)
+	}
+	db, err := database.OpenOracle(ctx, cfg.Oracle)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	keys := service.NewIngestionKeys(repository.NewIngestionKeys(db), cfg.Oracle.QueryTimeout, cfg.TouchSeconds)
+	if keys.Ready(ctx) != nil {
+		log.Fatal("Oracle API key schema is unavailable")
+	}
+	metrics := observability.New(prometheus.DefaultRegisterer, prometheus.DefaultGatherer)
+	publisher := kafka.NewTopicPublisher(cfg.KafkaBroker, cfg.KafkaTopic, metrics)
+	ingestion := service.New(publisher, cfg.QueueCapacity, cfg.WorkerCount)
+	srv := &http.Server{
+		Addr:              cfg.ListenAddr,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		Handler:           router.New(handler.New(ingestion, config.MaxBodySize, keys, middleware.NewRateLimiter(cfg.KeyRate), metrics), metrics.Handler()),
+	}
 
 	go func() {
 		log.Printf("starting server on %s", srv.Addr)

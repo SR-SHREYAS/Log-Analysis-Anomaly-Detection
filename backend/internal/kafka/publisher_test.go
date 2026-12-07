@@ -1,9 +1,11 @@
 package kafka
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/google/uuid"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,7 +47,8 @@ func TestWorker_RetryExhaustion_DLQSuccess(t *testing.T) {
 
 	entry := dto.LogEntry{Service: "test-svc", Level: "error", Message: "broker down", Timestamp: 1000}
 	raw := []byte(`{"service":"test-svc","level":"error","message":"broker down"}`)
-	publisher.Publish(entry, raw)
+	event := dto.IngestionEvent{Version: 1, ID: uuid.New(), OrganizationID: uuid.New(), APIKeyID: uuid.New(), Log: entry}
+	publisher.Publish(event, raw)
 
 	// Verify total 4 attempts on main writer (1 initial + 3 retries)
 	if attempts := len(mainWriter.messages); attempts != 4 {
@@ -68,7 +71,7 @@ func TestWorker_RetryExhaustion_DLQSuccess(t *testing.T) {
 	if len(dlqMsgs) != 1 {
 		t.Fatalf("expected 1 message in DLQ, got %d", len(dlqMsgs))
 	}
-	if string(dlqMsgs[0].Key) != "test-svc" {
+	if !bytes.Equal(dlqMsgs[0].Key, append(event.OrganizationID[:16:16], entry.Service...)) {
 		t.Errorf("expected DLQ key 'test-svc', got %q", string(dlqMsgs[0].Key))
 	}
 
@@ -82,7 +85,7 @@ func TestWorker_RetryExhaustion_DLQSuccess(t *testing.T) {
 	if payload.OriginalTopic != "raw-logs" {
 		t.Errorf("expected original_topic 'raw-logs', got %q", payload.OriginalTopic)
 	}
-	if payload.OriginalLog.Timestamp != entry.Timestamp || payload.FailureReason != "kafka connection failure" || payload.FailedAt == 0 {
+	if payload.Event.Log.Timestamp != entry.Timestamp || payload.Event.ID != event.ID || payload.Event.OrganizationID != event.OrganizationID || payload.Event.APIKeyID != event.APIKeyID || payload.FailureReason != "kafka connection failure" || payload.FailedAt == 0 {
 		t.Errorf("DLQ payload did not retain the timestamp and failure details: %+v", payload)
 	}
 	checkMetric(t, metrics.Handler(), `logs_dlq_total{reason="retry_exhaustion",service="test-svc"} 1`)
@@ -100,7 +103,8 @@ func TestWorker_DLQFailureHandled(t *testing.T) {
 
 	entry := dto.LogEntry{Service: "test-svc", Level: "error", Message: "unreachable"}
 	raw := []byte(`{"service":"test-svc","level":"error","message":"unreachable"}`)
-	publisher.Publish(entry, raw)
+	event := dto.IngestionEvent{Version: 1, ID: uuid.New(), OrganizationID: uuid.New(), APIKeyID: uuid.New(), Log: entry}
+	publisher.Publish(event, raw)
 
 	if attempts := len(mainWriter.messages); attempts != 4 {
 		t.Errorf("expected 4 main writer attempts, got %d", attempts)

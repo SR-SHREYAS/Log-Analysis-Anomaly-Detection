@@ -53,7 +53,7 @@ func TestOracleOrganizations(t *testing.T) {
 		t.Setenv("MIGRATIONS_DIR", productionMigrations)
 		requireCLI(t, ctx, "up", 0, "000010 enforce_single_owner APPLIED")
 		requireCLI(t, ctx, "validate", 0, "is valid")
-		requireCLI(t, ctx, "version", 0, "000010")
+		requireCLI(t, ctx, "version", 0, "000015")
 		if logsID != logsObject(t, ctx, db) || oracleInt(t, ctx, db, `SELECT COUNT(*) FROM logs
 			WHERE kafka_topic = 'auth-fixture' AND kafka_partition = 0 AND kafka_offset = 7 AND organization_id IS NULL`) != 1 {
 			t.Fatal("historical log row or object changed on upgrade")

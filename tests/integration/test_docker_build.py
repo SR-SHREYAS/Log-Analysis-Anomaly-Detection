@@ -95,21 +95,25 @@ def test_compose_gates_only_oracle_dependent_apps_on_migration():
     rendered = subprocess.run(
         ["docker", "compose", "config", "--format", "json"],
         cwd=REPO_ROOT,
-        env={**os.environ, "ORACLE_DB_PASSWORD": "test-config", "ORACLE_APP_PASSWORD": "test-config"},
+        env={**os.environ, "ORACLE_DB_PASSWORD": "test-config", "ORACLE_APP_PASSWORD": "test-config",
+             "ORACLE_DATA_VOLUME": "test-oracle-existing"},
         check=True,
         capture_output=True,
         text=True,
     )
-    services = json.loads(rendered.stdout)["services"]
+    config = json.loads(rendered.stdout)
+    services = config["services"]
+    assert config["volumes"]["oracle_data"] == {"external": True, "name": "test-oracle-existing"}
+    assert next(m for m in services["oracle"]["volumes"] if m["source"] == "oracle_data")["volume"]["nocopy"]
     migration = services["migrate"]
     assert migration["command"] == ["up"]
     assert migration.get("restart", "no") == "no"
     assert migration["depends_on"]["oracle"]["condition"] == "service_healthy"
     assert migration["environment"]["MIGRATIONS_DIR"] == "/app/migrations"
     assert migration["build"]["dockerfile"] == "backend/Dockerfile.migrate"
-    for name in ("dashboard", "processing-service"):
+    for name in ("dashboard", "processing-service", "ingestion-service"):
         assert services[name]["depends_on"]["migrate"]["condition"] == "service_completed_successfully"
-    assert set(services["ingestion-service"]["depends_on"]) == {"kafka"}
+    assert services["ingestion-service"]["depends_on"]["kafka"]["condition"] == "service_healthy"
     check = " ".join(services["oracle"]["healthcheck"]["test"]).lower()
     assert "user_tab_privs_recd" in check
     assert not re.search(r"\bfrom\s+logs\b", check)
@@ -125,7 +129,8 @@ def test_compose_auth_defaults_are_scoped_to_local_dashboard():
     rendered = subprocess.run(
         ["docker", "compose", "--env-file", "/dev/null", "config", "--format", "json"],
         cwd=REPO_ROOT,
-        env={**env, "ORACLE_DB_PASSWORD": "test-config", "ORACLE_APP_PASSWORD": "test-config"},
+        env={**env, "ORACLE_DB_PASSWORD": "test-config", "ORACLE_APP_PASSWORD": "test-config",
+             "ORACLE_DATA_VOLUME": "test-oracle-existing"},
         check=True,
         capture_output=True,
         text=True,

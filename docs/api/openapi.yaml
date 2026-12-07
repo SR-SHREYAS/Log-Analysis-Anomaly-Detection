@@ -1,0 +1,3020 @@
+openapi: 3.1.0
+info:
+  title: Sentinel dashboard and ingestion APIs
+  version: 1.0.0
+  description: Organization-scoped browser API and separate bearer-authenticated log ingestion.
+  contact:
+    name: Sentinel
+servers:
+- url: http://localhost:3001
+  description: Local dashboard API
+security:
+- sessionCookie: []
+paths:
+  /api/v1/auth/register:
+    post:
+      operationId: register
+      summary: Register
+      responses:
+        '201':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '429':
+          $ref: '#/components/responses/APIError429'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      security: []
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterInput'
+  /api/v1/auth/login:
+    post:
+      operationId: logIn
+      summary: Log in
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          headers:
+            Set-Cookie:
+              description: Sets or clears the session cookie when applicable.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '429':
+          $ref: '#/components/responses/APIError429'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      security: []
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginInput'
+  /api/v1/auth/me:
+    get:
+      operationId: getCurrentUser
+      summary: Get current user
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+  /api/v1/auth/sessions:
+    get:
+      operationId: listSessions
+      summary: List sessions
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Session'
+                required: [sessions]
+                additionalProperties: false
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+  /api/v1/auth/logout:
+    post:
+      operationId: logOut
+      summary: Log out
+      responses:
+        '204':
+          description: No content.
+          headers:
+            Set-Cookie:
+              description: Sets or clears the session cookie when applicable.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+  /api/v1/auth/logout-all:
+    post:
+      operationId: logOutAll
+      summary: Log out all
+      responses:
+        '204':
+          description: No content.
+          headers:
+            Set-Cookie:
+              description: Sets or clears the session cookie when applicable.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+  /api/v1/auth/sessions/{id}:
+    parameters:
+    - $ref: '#/components/parameters/id'
+    delete:
+      operationId: revokeSession
+      summary: Revoke session
+      responses:
+        '204':
+          description: No content.
+          headers:
+            Set-Cookie:
+              description: Sets or clears the session cookie when applicable.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+  /api/v1/organizations:
+    get:
+      operationId: listOrganizations
+      summary: List organizations
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  organizations:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Organization'
+                required: [organizations]
+                additionalProperties: false
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+    post:
+      operationId: createOrganization
+      summary: Create organization
+      responses:
+        '201':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationCreate'
+  /api/v1/organizations/{organization_id}:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: getOrganization
+      summary: Get organization
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['organization:read']
+    patch:
+      operationId: updateOrganization
+      summary: Update organization
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['organization:update']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationPatch'
+    delete:
+      operationId: deleteOrganization
+      summary: Delete organization as its owner
+      responses:
+        '204':
+          description: No content.
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['organization:delete']
+  /api/v1/organizations/{organization_id}/permissions:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: getPermissions
+      summary: Get permissions
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Permissions'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['organization:read']
+  /api/v1/organizations/{organization_id}/members:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: listMembers
+      summary: List members
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  members:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Membership'
+                required: [members]
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['members:read']
+    post:
+      operationId: addMember
+      summary: Add member
+      responses:
+        '201':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Membership'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['members:manage', 'roles:assign']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberCreate'
+  /api/v1/organizations/{organization_id}/members/{membership_id}:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    - $ref: '#/components/parameters/membership_id'
+    patch:
+      operationId: changeRole
+      summary: Change role
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Membership'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['members:manage', 'roles:assign']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberPatch'
+    delete:
+      operationId: removeMember
+      summary: Remove member
+      responses:
+        '204':
+          description: No content.
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['members:manage']
+  /api/v1/organizations/{organization_id}/leave:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    post:
+      operationId: leaveOrganization
+      summary: Leave an organization as a non-owner member
+      responses:
+        '204':
+          description: No content.
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+  /api/v1/organizations/{organization_id}/transfer-ownership:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    post:
+      operationId: transferOwnership
+      summary: Transfer ownership
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnershipTransfer'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['ownership:transfer']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                membership_id:
+                  type: string
+                  format: uuid
+              required: [membership_id]
+              additionalProperties: false
+  /api/v1/organizations/{organization_id}/audit-events:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: listAuditEvents
+      summary: List audit events
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEvent'
+                required: [events]
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['audit:read']
+      parameters:
+      - $ref: '#/components/parameters/audit_size'
+  /api/v1/organizations/{organization_id}/api-keys:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: listApiKeys
+      summary: List api keys
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api_keys:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/APIKey'
+                required: [api_keys]
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['api_keys:read']
+    post:
+      operationId: createApiKey
+      summary: Create api key
+      responses:
+        '201':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuedKey'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['api_keys:manage']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/APIKeyCreate'
+  /api/v1/organizations/{organization_id}/api-keys/{api_key_id}:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    - $ref: '#/components/parameters/api_key_id'
+    delete:
+      operationId: revokeApiKey
+      summary: Revoke api key
+      responses:
+        '204':
+          description: No content.
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['api_keys:manage']
+  /api/v1/organizations/{organization_id}/api-keys/{api_key_id}/rotate:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    - $ref: '#/components/parameters/api_key_id'
+    post:
+      operationId: rotateApiKey
+      summary: Rotate api key
+      responses:
+        '201':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuedKey'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['api_keys:manage']
+  /api/v1/organizations/{organization_id}/logs:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: listScopedLegacyLogs
+      summary: List scoped legacy logs
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Log'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+        '502':
+          $ref: '#/components/responses/APIError502'
+      x-required-permissions: ['logs:read']
+      parameters:
+      - $ref: '#/components/parameters/legacy_size'
+  /api/v1/organizations/{organization_id}/logs/query:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: queryLogs
+      summary: Query logs
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogPage'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['logs:read']
+      parameters:
+      - $ref: '#/components/parameters/from'
+      - $ref: '#/components/parameters/to'
+      - $ref: '#/components/parameters/service'
+      - $ref: '#/components/parameters/host'
+      - $ref: '#/components/parameters/q'
+      - $ref: '#/components/parameters/trace_id'
+      - $ref: '#/components/parameters/level'
+      - $ref: '#/components/parameters/anomaly'
+      - $ref: '#/components/parameters/log_limit'
+      - $ref: '#/components/parameters/cursor'
+  /api/v1/organizations/{organization_id}/logs/{log_id}:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    - $ref: '#/components/parameters/log_id'
+    get:
+      operationId: getLog
+      summary: Get log
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Log'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['logs:read']
+  /api/v1/organizations/{organization_id}/anomalies:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: queryAnomalies
+      summary: Query anomalies
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogPage'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['anomalies:read']
+      parameters:
+      - $ref: '#/components/parameters/from'
+      - $ref: '#/components/parameters/to'
+      - $ref: '#/components/parameters/service'
+      - $ref: '#/components/parameters/host'
+      - $ref: '#/components/parameters/q'
+      - $ref: '#/components/parameters/trace_id'
+      - $ref: '#/components/parameters/level'
+      - $ref: '#/components/parameters/anomaly'
+      - $ref: '#/components/parameters/log_limit'
+      - $ref: '#/components/parameters/cursor'
+  /api/v1/organizations/{organization_id}/services:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: listServices
+      summary: List services
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  services:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ServiceStatistics'
+                required: [services]
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['logs:read']
+      parameters:
+      - $ref: '#/components/parameters/from'
+      - $ref: '#/components/parameters/to'
+      - $ref: '#/components/parameters/service'
+      - $ref: '#/components/parameters/service_limit'
+  /api/v1/organizations/{organization_id}/analytics/services:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: compareServices
+      summary: Compare services
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  services:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ServiceStatistics'
+                required: [services]
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['logs:read']
+      parameters:
+      - $ref: '#/components/parameters/from'
+      - $ref: '#/components/parameters/to'
+      - $ref: '#/components/parameters/service'
+      - $ref: '#/components/parameters/service_limit'
+  /api/v1/organizations/{organization_id}/analytics/summary:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: summarizeLogs
+      summary: Summarize logs
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Summary'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['logs:read']
+      parameters:
+      - $ref: '#/components/parameters/from'
+      - $ref: '#/components/parameters/to'
+      - $ref: '#/components/parameters/service'
+  /api/v1/organizations/{organization_id}/analytics/timeline:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: getTimeline
+      summary: Get timeline
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Timeline'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['logs:read']
+      parameters:
+      - $ref: '#/components/parameters/from'
+      - $ref: '#/components/parameters/to'
+      - $ref: '#/components/parameters/service'
+      - $ref: '#/components/parameters/bucket_seconds'
+  /api/v1/organizations/{organization_id}/analytics/severity:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: getSeverity
+      summary: Get severity
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Severity'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['logs:read']
+      parameters:
+      - $ref: '#/components/parameters/from'
+      - $ref: '#/components/parameters/to'
+      - $ref: '#/components/parameters/service'
+  /api/v1/organizations/{organization_id}/analytics/anomalies:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: summarizeAnomalies
+      summary: Summarize anomalies
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnomalyAnalytics'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['anomalies:read']
+      parameters:
+      - $ref: '#/components/parameters/from'
+      - $ref: '#/components/parameters/to'
+      - $ref: '#/components/parameters/service'
+  /api/v1/organizations/{organization_id}/investigations/logs/{log_id}:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    - $ref: '#/components/parameters/log_id'
+    get:
+      operationId: investigateLog
+      summary: Investigate log
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Investigation'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['incidents:investigate']
+  /api/v1/organizations/{organization_id}/reports/summary:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: getSummaryReport
+      summary: Get summary report
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Report'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['reports:generate']
+      parameters:
+      - $ref: '#/components/parameters/from'
+      - $ref: '#/components/parameters/to'
+      - $ref: '#/components/parameters/service'
+  /api/v1/organizations/{organization_id}/logs/export:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: exportLogs
+      summary: Export logs
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            text/csv:
+              schema:
+                type: string
+          headers:
+            X-Export-Truncated:
+              description: Whether more rows matched.
+              schema:
+                type: string
+                enum: ['true', 'false']
+            Content-Disposition:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['logs:export']
+      parameters:
+      - $ref: '#/components/parameters/from'
+      - $ref: '#/components/parameters/to'
+      - $ref: '#/components/parameters/service'
+      - $ref: '#/components/parameters/host'
+      - $ref: '#/components/parameters/q'
+      - $ref: '#/components/parameters/trace_id'
+      - $ref: '#/components/parameters/level'
+      - $ref: '#/components/parameters/anomaly'
+      - $ref: '#/components/parameters/export_limit'
+  /api/v1/organizations/{organization_id}/webmorph/components:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: listComponents
+      summary: List components
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  components:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Component'
+                required: [components]
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['webmorph:use']
+  /api/v1/organizations/{organization_id}/webmorph/intent:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    post:
+      operationId: interpretIntent
+      summary: Interpret intent
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Intent'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['webmorph:use']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IntentInput'
+  /api/v1/organizations/{organization_id}/webmorph/compose:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    post:
+      operationId: compose
+      summary: Compose
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Layout'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['webmorph:use']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ComposeInput'
+  /api/v1/organizations/{organization_id}/webmorph/recompose:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    post:
+      operationId: recompose
+      summary: Recompose
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Layout'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['webmorph:use']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecomposeInput'
+  /api/v1/organizations/{organization_id}/webmorph/preferences:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    get:
+      operationId: getPreferences
+      summary: Get preferences
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Preferences'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-required-permissions: ['preferences:manage']
+    patch:
+      operationId: updatePreferences
+      summary: Update preferences
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Preferences'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['preferences:manage']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreferencePatch'
+  /api/v1/organizations/{organization_id}/webmorph/feedback:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    post:
+      operationId: recordFeedback
+      summary: Record feedback
+      responses:
+        '204':
+          description: No content.
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+        '429':
+          $ref: '#/components/responses/APIError429'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['preferences:manage', 'webmorph:use']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Feedback'
+  /api/v1/organizations/{organization_id}/webmorph/reset:
+    parameters:
+    - $ref: '#/components/parameters/organization_id'
+    post:
+      operationId: resetPreferences
+      summary: Reset preferences
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Preferences'
+        '400':
+          $ref: '#/components/responses/APIError400'
+        '401':
+          $ref: '#/components/responses/APIError401'
+        '403':
+          $ref: '#/components/responses/APIError403'
+        '404':
+          $ref: '#/components/responses/APIError404'
+        '409':
+          $ref: '#/components/responses/APIError409'
+        '500':
+          $ref: '#/components/responses/APIError500'
+        '503':
+          $ref: '#/components/responses/APIError503'
+      x-csrf: A trusted Origin or Referer is required. Both must agree when supplied.
+      x-required-permissions: ['preferences:manage']
+  /ingest:
+    post:
+      operationId: ingestLog
+      summary: Ingest log
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestionAccepted'
+        '400':
+          $ref: '#/components/responses/IngestionError400'
+        '401':
+          $ref: '#/components/responses/IngestionError401'
+        '403':
+          $ref: '#/components/responses/IngestionError403'
+        '413':
+          $ref: '#/components/responses/IngestionError413'
+        '429':
+          $ref: '#/components/responses/IngestionError429'
+        '500':
+          $ref: '#/components/responses/IngestionError500'
+        '503':
+          $ref: '#/components/responses/IngestionError503'
+      security:
+      - ingestionKey: []
+      servers:
+      - url: http://localhost:8080
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestionInput'
+  /api/health:
+    get:
+      operationId: dashboardHealth
+      summary: Dashboard health
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: Dependency unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+      security: []
+    head:
+      operationId: dashboardHealthHeaders
+      security: []
+      responses:
+        '200':
+          description: Healthy.
+        '503':
+          description: Dependency unavailable.
+    options:
+      operationId: dashboardHealthOptions
+      security: []
+      responses:
+        '200':
+          description: Allowed methods.
+          content:
+            text/html:
+              schema:
+                type: string
+  /healthz:
+    get:
+      operationId: ingestionHealth
+      summary: Ingestion health
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: Dependency unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+      security: []
+      servers:
+      - url: http://localhost:8080
+  /api/logs:
+    get:
+      operationId: legacyLogsRemovedGet
+      security: []
+      deprecated: true
+      responses:
+        '410':
+          description: Legacy endpoint removed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+    head:
+      operationId: legacyLogsRemovedHead
+      security: []
+      deprecated: true
+      responses:
+        '410':
+          description: Legacy endpoint removed.
+    options:
+      operationId: legacyLogsRemovedOptions
+      security: []
+      deprecated: true
+      responses:
+        '410':
+          description: Legacy endpoint removed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+  /metrics:
+    get:
+      operationId: ingestionMetrics
+      security: []
+      servers:
+      - url: http://localhost:8080
+      responses:
+        '200':
+          description: Prometheus metrics.
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: sentinel_session
+    ingestionKey:
+      type: http
+      scheme: bearer
+  parameters:
+    organization_id:
+      name: organization_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    membership_id:
+      name: membership_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    api_key_id:
+      name: api_key_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    log_id:
+      name: log_id
+      in: path
+      required: true
+      schema:
+        anyOf:
+        - type: string
+          pattern: ^[0-9a-fA-F]{32}$
+        - type: string
+          format: uuid
+    from:
+      name: from
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date-time
+      description: Inclusive UTC time bound.
+    to:
+      name: to
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date-time
+      description: Exclusive UTC time bound.
+    service:
+      name: service
+      in: query
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+    host:
+      name: host
+      in: query
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+    q:
+      name: q
+      in: query
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+    trace_id:
+      name: trace_id
+      in: query
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 512
+    level:
+      name: level
+      in: query
+      required: false
+      schema:
+        type: array
+        items:
+          type: string
+          minLength: 1
+          maxLength: 64
+        maxItems: 8
+      description: Repeated query parameter with case-insensitive values.
+    anomaly:
+      name: anomaly
+      in: query
+      required: false
+      schema:
+        type: boolean
+    cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 512
+      description: Opaque continuation from the same organization and filters.
+    log_limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    service_limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    export_limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 500
+    audit_size:
+      name: size
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    legacy_size:
+      name: size
+      in: query
+      required: false
+      schema:
+        type: integer
+        default: 50
+      description: Clamped to 1–200.
+    bucket_seconds:
+      name: bucket_seconds
+      in: query
+      required: false
+      schema:
+        type: integer
+        enum: [60, 300, 900, 3600, 14400, 86400]
+  schemas:
+    APIError:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+          required: [code, message]
+          additionalProperties: false
+      required: [error]
+      additionalProperties: false
+    IngestionError:
+      type: object
+      properties:
+        error:
+          type: string
+      required: [error]
+      additionalProperties: false
+    Health:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ok, unhealthy]
+        error:
+          type: string
+      required: [status]
+      additionalProperties: false
+    LoginInput:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          format: password
+          writeOnly: true
+      required: [email, password]
+      additionalProperties: false
+    RegisterInput:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          format: password
+          writeOnly: true
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+      required: [email, password, display_name]
+      additionalProperties: false
+    User:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        display_name:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, SUSPENDED, DISABLED]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        last_login_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+      required: [user_id, email, display_name, status, created_at, updated_at, last_login_at]
+      additionalProperties: false
+    Session:
+      type: object
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+        current:
+          type: boolean
+      required: [session_id, created_at, expires_at, last_seen_at, current]
+      additionalProperties: false
+    Organization:
+      type: object
+      properties:
+        organization_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, SUSPENDED, DELETED]
+        created_by:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        role:
+          type: string
+          enum: [OWNER, ADMIN, ANALYST, VIEWER]
+      required: [organization_id, name, slug, status, created_by, created_at, updated_at, role]
+      additionalProperties: false
+    OrganizationCreate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        slug:
+          type: string
+          minLength: 3
+          maxLength: 63
+          pattern: ^[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*$
+      required: [name, slug]
+      additionalProperties: false
+    OrganizationPatch:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        slug:
+          type: string
+          minLength: 3
+          maxLength: 63
+          pattern: ^[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*$
+      required: []
+      additionalProperties: false
+      minProperties: 1
+    Membership:
+      type: object
+      properties:
+        membership_id:
+          type: string
+          format: uuid
+        organization_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        display_name:
+          type: string
+        role:
+          type: string
+          enum: [OWNER, ADMIN, ANALYST, VIEWER]
+        status:
+          type: string
+          enum: [ACTIVE, REMOVED]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required: [membership_id, organization_id, user_id, email, display_name, role, status, created_at, updated_at]
+      additionalProperties: false
+    MemberCreate:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        role:
+          type: string
+          enum: [ADMIN, ANALYST, VIEWER]
+      required: [email, role]
+      additionalProperties: false
+    MemberPatch:
+      type: object
+      properties:
+        role:
+          type: string
+          enum: [ADMIN, ANALYST, VIEWER]
+      required: [role]
+      additionalProperties: false
+    Permissions:
+      type: object
+      properties:
+        organization_id:
+          type: string
+          format: uuid
+        membership_id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum: [OWNER, ADMIN, ANALYST, VIEWER]
+        permissions:
+          type: array
+          items:
+            type: string
+            enum: ['organization:read', 'organization:update', 'organization:delete', 'members:read', 'members:manage',
+              'roles:assign', 'ownership:transfer', 'logs:read', 'logs:export', 'anomalies:read', 'incidents:investigate',
+              'reports:generate', 'reports:export', 'webmorph:use', 'preferences:manage', 'api_keys:read', 'api_keys:manage',
+              'audit:read', 'billing:manage']
+      required: [organization_id, membership_id, role, permissions]
+      additionalProperties: false
+    OwnershipTransfer:
+      type: object
+      properties:
+        organization_id:
+          type: string
+          format: uuid
+        previous_owner_membership_id:
+          type: string
+          format: uuid
+        new_owner_membership_id:
+          type: string
+          format: uuid
+      required: [organization_id, previous_owner_membership_id, new_owner_membership_id]
+      additionalProperties: false
+    AuditEvent:
+      type: object
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        organization_id:
+          type: string
+          format: uuid
+        actor_user_id:
+          type: string
+          format: uuid
+        action:
+          type: string
+        resource_type:
+          type: string
+        resource_id:
+          type: string
+        outcome:
+          type: string
+          enum: [SUCCESS, DENIED]
+        metadata:
+          anyOf:
+          - type: object
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+      required: [event_id, organization_id, actor_user_id, action, resource_type, resource_id, outcome, metadata,
+        created_at]
+      additionalProperties: false
+    APIKey:
+      type: object
+      properties:
+        api_key_id:
+          type: string
+          format: uuid
+        organization_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        key_prefix:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, REVOKED]
+        created_by:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        last_used_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        revoked_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+      required: [api_key_id, organization_id, name, key_prefix, status, created_by, created_at, updated_at, expires_at,
+        last_used_at, revoked_at]
+      additionalProperties: false
+    APIKeyCreate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+      required: [name]
+      additionalProperties: false
+    IssuedKey:
+      type: object
+      properties:
+        api_key:
+          $ref: '#/components/schemas/APIKey'
+        secret:
+          type: string
+          description: One-time bearer secret.
+      required: [api_key, secret]
+      additionalProperties: false
+    IngestionInput:
+      type: object
+      properties:
+        service:
+          type: string
+          minLength: 1
+          maxLength: 255
+        level:
+          type: string
+          minLength: 1
+          maxLength: 64
+        message:
+          type: string
+        trace_id:
+          type: string
+          maxLength: 512
+        host:
+          type: string
+          maxLength: 255
+        timestamp:
+          type: integer
+          format: int64
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+      required: [service, level]
+      additionalProperties: true
+      description: Additional fields are ignored, except organization_id, api_key_id, schema_version, event_id,
+        accepted_at and log, which are rejected case-insensitively.
+    IngestionAccepted:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [accepted]
+        message:
+          type: string
+      required: [status, message]
+      additionalProperties: false
+    Log:
+      type: object
+      properties:
+        _id:
+          type: string
+          pattern: ^[0-9a-fA-F]{32}$
+        message:
+          type: string
+        service:
+          type: string
+        level:
+          type: string
+        trace_id:
+          type: string
+        host:
+          type: string
+        timestamp_log:
+          anyOf:
+          - type: number
+          - type: 'null'
+        is_anomaly:
+          type: boolean
+        ai_explanation:
+          type: string
+        cluster_id:
+          anyOf:
+          - type: number
+          - type: 'null'
+        timestamp_processed:
+          type: number
+        ingestion_event_id:
+          type: string
+          format: uuid
+        api_key_id:
+          type: string
+          format: uuid
+        accepted_at:
+          type: string
+          format: date-time
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+      required: [_id, message, service, level, trace_id, host, timestamp_log, is_anomaly, ai_explanation, cluster_id,
+        timestamp_processed]
+      additionalProperties: false
+    LogPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Log'
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+        has_more:
+          type: boolean
+      required: [items, next_cursor, has_more]
+      additionalProperties: false
+    ServiceStatistics:
+      type: object
+      properties:
+        service:
+          type: string
+        total_logs:
+          type: integer
+          minimum: 0
+        error_logs:
+          type: integer
+          minimum: 0
+        anomaly_count:
+          type: integer
+          minimum: 0
+        error_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+        last_seen_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+      required: [service, total_logs, error_logs, anomaly_count, error_rate, last_seen_at]
+      additionalProperties: false
+    Summary:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        total_logs:
+          type: integer
+          minimum: 0
+        error_logs:
+          type: integer
+          minimum: 0
+        critical_logs:
+          type: integer
+          minimum: 0
+        anomaly_count:
+          type: integer
+          minimum: 0
+        service_count:
+          type: integer
+          minimum: 0
+        error_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+        anomaly_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+      required: [from, to, total_logs, error_logs, critical_logs, anomaly_count, service_count, error_rate, anomaly_rate]
+      additionalProperties: false
+    Timeline:
+      type: object
+      properties:
+        bucket_seconds:
+          type: integer
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimelinePoint'
+      required: [bucket_seconds, points]
+      additionalProperties: false
+    TimelinePoint:
+      type: object
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        total_logs:
+          type: integer
+          minimum: 0
+        error_logs:
+          type: integer
+          minimum: 0
+        anomalies:
+          type: integer
+          minimum: 0
+      required: [timestamp, total_logs, error_logs, anomalies]
+      additionalProperties: false
+    SeverityCount:
+      type: object
+      properties:
+        level:
+          type: string
+        count:
+          type: integer
+          minimum: 0
+      required: [level, count]
+      additionalProperties: false
+    Severity:
+      type: object
+      properties:
+        levels:
+          type: array
+          items:
+            $ref: '#/components/schemas/SeverityCount'
+      required: [levels]
+      additionalProperties: false
+    AnomalyAnalytics:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        anomaly_count:
+          type: integer
+          minimum: 0
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceStatistics'
+        recent:
+          type: array
+          items:
+            $ref: '#/components/schemas/Log'
+      required: [from, to, anomaly_count, services, recent]
+      additionalProperties: false
+    Investigation:
+      type: object
+      properties:
+        selected_log:
+          $ref: '#/components/schemas/Log'
+        trace_logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/Log'
+        nearby_logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/Log'
+        anomalies:
+          type: array
+          items:
+            $ref: '#/components/schemas/Log'
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/EvidenceReference'
+        explanations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Explanation'
+        hypotheses:
+          type: array
+          items:
+            $ref: '#/components/schemas/Hypothesis'
+      required: [selected_log, trace_logs, nearby_logs, anomalies, evidence, explanations, hypotheses]
+      additionalProperties: false
+    EvidenceReference:
+      type: object
+      properties:
+        log_id:
+          type: string
+          pattern: ^[0-9a-fA-F]{32}$
+        relationship:
+          type: string
+          enum: [selected, same_trace, nearby_same_service]
+      required: [log_id, relationship]
+      additionalProperties: false
+    Explanation:
+      type: object
+      properties:
+        log_id:
+          type: string
+          pattern: ^[0-9a-fA-F]{32}$
+        text:
+          type: string
+        state:
+          type: string
+          enum: [available, unavailable]
+      required: [log_id, text, state]
+      additionalProperties: false
+    Hypothesis:
+      type: object
+      properties:
+        text:
+          type: string
+        evidence_log_ids:
+          type: array
+          items:
+            type: string
+            pattern: ^[0-9a-fA-F]{32}$
+      required: [text, evidence_log_ids]
+      additionalProperties: false
+    Report:
+      type: object
+      properties:
+        summary:
+          $ref: '#/components/schemas/Summary'
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceStatistics'
+        severity:
+          type: array
+          items:
+            $ref: '#/components/schemas/SeverityCount'
+      required: [summary, services, severity]
+      additionalProperties: false
+    ComponentID:
+      type: string
+      enum: [total_logs, error_rate, anomaly_count, service_count, log_volume_timeline, error_timeline, anomaly_timeline,
+        severity_distribution, service_comparison, service_health, log_table, anomaly_table, log_detail, ai_assessment,
+        correlated_events, investigation_timeline, root_cause_hypotheses, report_preview, export_controls]
+    DataSource:
+      type: string
+      enum: [analytics.summary, analytics.timeline, analytics.severity, analytics.services, logs.query, anomalies.list,
+        logs.detail, investigations.log, reports.summary, logs.export]
+    Action:
+      type: string
+      enum: [select_service, select_log, filter_trace, export_csv]
+    IntentType:
+      type: string
+      enum: [SYSTEM_MONITORING, INCIDENT_INVESTIGATION, ANOMALY_ANALYSIS, PERFORMANCE_ANALYSIS, SERVICE_COMPARISON,
+        LOG_EXPLORATION, REPORT_GENERATION]
+    Accessibility:
+      type: object
+      properties:
+        reduced_motion:
+          type: boolean
+        high_contrast:
+          type: boolean
+      required: [reduced_motion, high_contrast]
+      additionalProperties: false
+    AccessibilityInput:
+      type: object
+      properties:
+        reduced_motion:
+          type: boolean
+        high_contrast:
+          type: boolean
+      required: []
+      additionalProperties: false
+    ComposeContext:
+      type: object
+      properties:
+        viewport_width:
+          type: integer
+          minimum: 240
+          maximum: 10000
+        viewport_height:
+          type: integer
+          minimum: 200
+          maximum: 10000
+        device:
+          type: string
+          enum: [desktop, tablet, mobile]
+        current_view:
+          type: string
+          enum: [overview, services, logs, anomalies, investigation, reports, compose]
+        active_service:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 255
+          - type: 'null'
+        selected_log_id:
+          anyOf:
+          - anyOf:
+            - type: string
+              pattern: ^[0-9a-fA-F]{32}$
+            - type: string
+              format: uuid
+          - type: 'null'
+        density:
+          type: string
+          enum: [compact, comfortable, detailed]
+        accessibility:
+          $ref: '#/components/schemas/AccessibilityInput'
+      required: [viewport_width, viewport_height, device, current_view]
+      additionalProperties: false
+    IntentContext:
+      type: object
+      properties:
+        viewport_width:
+          type: integer
+          minimum: 240
+          maximum: 10000
+        viewport_height:
+          type: integer
+          minimum: 200
+          maximum: 10000
+        device:
+          type: string
+          enum: [desktop, tablet, mobile]
+        current_view:
+          type: string
+          enum: [overview, services, logs, anomalies, investigation, reports, compose]
+        active_service:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 255
+          - type: 'null'
+        selected_log_id:
+          anyOf:
+          - anyOf:
+            - type: string
+              pattern: ^[0-9a-fA-F]{32}$
+            - type: string
+              format: uuid
+          - type: 'null'
+        density:
+          type: string
+          enum: [compact, comfortable, detailed]
+        accessibility:
+          $ref: '#/components/schemas/AccessibilityInput'
+      required: [viewport_width, viewport_height, device, current_view, density]
+      additionalProperties: false
+    IntentInput:
+      type: object
+      properties:
+        objective:
+          type: string
+          minLength: 1
+          maxLength: 500
+        context:
+          $ref: '#/components/schemas/IntentContext'
+      required: [objective, context]
+      additionalProperties: false
+    Intent:
+      type: object
+      properties:
+        organization_id:
+          type: string
+          format: uuid
+        intent:
+          $ref: '#/components/schemas/IntentType'
+        objective:
+          type: string
+          minLength: 1
+          maxLength: 500
+        service:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 255
+          - type: 'null'
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        levels:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+          maxItems: 8
+        anomaly_only:
+          type: boolean
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        source:
+          type: string
+          enum: [rules, llm]
+        requires_clarification:
+          type: boolean
+        clarification:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 300
+          - type: 'null'
+      required: [organization_id, intent, objective, service, from, to, levels, anomaly_only, confidence, source,
+        requires_clarification, clarification]
+      additionalProperties: false
+    ComposeInput:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum: [adaptive, static]
+        context:
+          $ref: '#/components/schemas/ComposeContext'
+        filters:
+          $ref: '#/components/schemas/ComposeFilters'
+        objective:
+          type: string
+          minLength: 1
+          maxLength: 500
+      required: [mode, context, objective]
+      additionalProperties: false
+    RecomposeInput:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum: [adaptive, static]
+        context:
+          $ref: '#/components/schemas/ComposeContext'
+        filters:
+          $ref: '#/components/schemas/ComposeFilters'
+        intent:
+          $ref: '#/components/schemas/Intent'
+      required: [mode, context, intent]
+      additionalProperties: false
+    ComposeFilters:
+      type: object
+      properties:
+        q:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 200
+          - type: 'null'
+        trace_id:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 512
+          - type: 'null'
+      required: []
+      additionalProperties: false
+    Component:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/ComponentID'
+        title:
+          type: string
+        category:
+          type: string
+          enum: [metric, trend, services, events, detail, evidence, report, export]
+        required_permissions:
+          type: array
+          items:
+            type: string
+            enum: ['organization:read', 'organization:update', 'organization:delete', 'members:read', 'members:manage',
+              'roles:assign', 'ownership:transfer', 'logs:read', 'logs:export', 'anomalies:read', 'incidents:investigate',
+              'reports:generate', 'reports:export', 'webmorph:use', 'preferences:manage', 'api_keys:read', 'api_keys:manage',
+              'audit:read', 'billing:manage']
+        intent_relevance:
+          type: object
+          propertyNames:
+            $ref: '#/components/schemas/IntentType'
+          additionalProperties:
+            type: integer
+            minimum: 1
+            maximum: 100
+        minimum_width:
+          type: integer
+          minimum: 1
+          maximum: 12
+        preferred_width:
+          type: integer
+          minimum: 1
+          maximum: 12
+        devices:
+          type: array
+          items:
+            type: string
+            enum: [desktop, tablet, mobile]
+        data_source:
+          $ref: '#/components/schemas/DataSource'
+        required_context:
+          type: array
+          items:
+            type: string
+            enum: [selected_log_id]
+        empty_useful:
+          type: boolean
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Action'
+        dependencies:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComponentID'
+      required: [id, title, category, required_permissions, intent_relevance, minimum_width, preferred_width, devices,
+        data_source, required_context, empty_useful, actions, dependencies]
+      additionalProperties: false
+    Layout:
+      type: object
+      properties:
+        schema_version:
+          type: integer
+          const: 1
+        layout_id:
+          type: string
+          format: uuid
+        generated_at:
+          type: string
+          format: date-time
+        intent:
+          $ref: '#/components/schemas/Intent'
+        title:
+          type: string
+        description:
+          type: string
+        mode:
+          type: string
+          enum: [adaptive, static]
+        density:
+          type: string
+          enum: [compact, comfortable, detailed]
+        accessibility:
+          $ref: '#/components/schemas/Accessibility'
+        columns:
+          type: integer
+          enum: [1, 4, 5, 6, 7, 8, 12]
+        components:
+          type: array
+          items:
+            $ref: '#/components/schemas/Placement'
+          maxItems: 10
+        navigation:
+          type: array
+          items:
+            $ref: '#/components/schemas/NavigationStage'
+        controls:
+          type: array
+          items:
+            $ref: '#/components/schemas/Control'
+        fallback:
+          type: boolean
+        warnings:
+          type: array
+          items:
+            type: string
+            enum: [ADAPTIVE_LAYOUT_INVALID, TELEMETRY_UNAVAILABLE, NO_ELIGIBLE_ADAPTIVE_COMPONENTS]
+      required: [schema_version, layout_id, generated_at, intent, title, description, mode, density, accessibility,
+        columns, components, navigation, controls, fallback, warnings]
+      additionalProperties: false
+    Placement:
+      type: object
+      properties:
+        instance_id:
+          type: string
+        component_id:
+          $ref: '#/components/schemas/ComponentID'
+        title:
+          type: string
+        row:
+          type: integer
+          minimum: 0
+        column:
+          type: integer
+          minimum: 0
+        column_span:
+          type: integer
+          minimum: 1
+          maximum: 12
+        row_span:
+          type: integer
+          minimum: 1
+          maximum: 10
+        priority:
+          type: number
+          minimum: 0
+          maximum: 1
+        data_source:
+          $ref: '#/components/schemas/DataSource'
+        reason_codes:
+          type: array
+          items:
+            type: string
+        config:
+          $ref: '#/components/schemas/ComponentConfig'
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Action'
+      required: [instance_id, component_id, title, row, column, column_span, row_span, priority, data_source, reason_codes,
+        config, actions]
+      additionalProperties: false
+    ComponentConfig:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        service:
+          anyOf:
+          - type: string
+          - type: 'null'
+        level:
+          type: array
+          items:
+            type: string
+        anomaly:
+          type: boolean
+        q:
+          type: string
+          minLength: 1
+          maxLength: 200
+        trace_id:
+          type: string
+          minLength: 1
+          maxLength: 512
+        log_id:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-fA-F]{32}$
+          - type: string
+            format: uuid
+      required: [from, to, service]
+      additionalProperties: false
+    NavigationStage:
+      type: object
+      properties:
+        id:
+          type: string
+          enum: [scope, evidence, correlation, assessment, overview, trends, anomalous_events, details, compare,
+            inspect, search, results, export, review, services, recent_events]
+        label:
+          type: string
+        component_ids:
+          type: array
+          items:
+            type: string
+      required: [id, label, component_ids]
+      additionalProperties: false
+    Control:
+      type: object
+      properties:
+        id:
+          type: string
+          enum: [time_range, service, severity, search, anomaly_only, trace, density, refresh, export]
+        type:
+          type: string
+          enum: [time_range, select, multi_select, text, toggle, action]
+        label:
+          type: string
+        value:
+          anyOf:
+          - $ref: '#/components/schemas/ControlValue'
+          - type: 'null'
+        options:
+          type: array
+          items:
+            type: string
+        action:
+          $ref: '#/components/schemas/Action'
+      required: [id, type, label, value]
+      additionalProperties: false
+    ControlValue:
+      type: object
+      properties:
+        range:
+          type: object
+          properties:
+            from:
+              type: string
+              format: date-time
+            to:
+              type: string
+              format: date-time
+          required: [from, to]
+          additionalProperties: false
+        text:
+          type: string
+        selection:
+          type: array
+          items:
+            type: string
+        enabled:
+          type: boolean
+      required: []
+      additionalProperties: false
+    Preferences:
+      type: object
+      properties:
+        adaptive_enabled:
+          type: boolean
+        density:
+          type: string
+          enum: [compact, comfortable, detailed]
+        reduced_motion:
+          type: boolean
+        high_contrast:
+          type: boolean
+        pinned_components:
+          type: array
+          items:
+            type: string
+            enum: [total_logs, error_rate, anomaly_count, service_count, log_volume_timeline, error_timeline, anomaly_timeline,
+              severity_distribution, service_comparison, service_health, log_table, anomaly_table, log_detail, ai_assessment,
+              correlated_events, investigation_timeline, root_cause_hypotheses, report_preview, export_controls]
+          maxItems: 19
+          uniqueItems: true
+        hidden_components:
+          type: array
+          items:
+            type: string
+            enum: [total_logs, error_rate, anomaly_count, service_count, log_volume_timeline, error_timeline, anomaly_timeline,
+              severity_distribution, service_comparison, service_health, log_table, anomaly_table, log_detail, ai_assessment,
+              correlated_events, investigation_timeline, root_cause_hypotheses, report_preview, export_controls]
+          maxItems: 19
+          uniqueItems: true
+        revision:
+          type: integer
+          minimum: 0
+        updated_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+      required: [adaptive_enabled, density, reduced_motion, high_contrast, pinned_components, hidden_components,
+        revision, updated_at]
+      additionalProperties: false
+    PreferencePatch:
+      type: object
+      properties:
+        adaptive_enabled:
+          type: boolean
+        density:
+          type: string
+          enum: [compact, comfortable, detailed]
+        reduced_motion:
+          type: boolean
+        high_contrast:
+          type: boolean
+        pinned_components:
+          type: array
+          items:
+            type: string
+            enum: [total_logs, error_rate, anomaly_count, service_count, log_volume_timeline, error_timeline, anomaly_timeline,
+              severity_distribution, service_comparison, service_health, log_table, anomaly_table, log_detail, ai_assessment,
+              correlated_events, investigation_timeline, root_cause_hypotheses, report_preview, export_controls]
+          maxItems: 19
+          uniqueItems: true
+        hidden_components:
+          type: array
+          items:
+            type: string
+            enum: [total_logs, error_rate, anomaly_count, service_count, log_volume_timeline, error_timeline, anomaly_timeline,
+              severity_distribution, service_comparison, service_health, log_table, anomaly_table, log_detail, ai_assessment,
+              correlated_events, investigation_timeline, root_cause_hypotheses, report_preview, export_controls]
+          maxItems: 19
+          uniqueItems: true
+        revision:
+          type: integer
+          minimum: 0
+      required: [revision]
+      additionalProperties: false
+      minProperties: 2
+    Feedback:
+      type: object
+      properties:
+        intent:
+          $ref: '#/components/schemas/IntentType'
+        component_id:
+          $ref: '#/components/schemas/ComponentID'
+        signal:
+          type: string
+          enum: [HELPFUL, NOT_HELPFUL, OPENED, DISMISSED]
+      required: [intent, component_id, signal]
+      additionalProperties: false
+  responses:
+    APIError400:
+      description: Invalid request.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIError'
+    APIError403:
+      description: Permission, organization status or CSRF rejection.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIError'
+    APIError409:
+      description: Conflict with current state.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIError'
+    APIError429:
+      description: Rate limit or queue capacity exceeded.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIError'
+      headers:
+        Retry-After:
+          description: Seconds to wait when rate limited.
+          schema:
+            type: integer
+            minimum: 0
+    APIError500:
+      description: Internal error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIError'
+    APIError503:
+      description: Required service or data store unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIError'
+    APIError401:
+      description: Authentication failed or is required.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIError'
+    APIError404:
+      description: The requested scoped resource was not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIError'
+    APIError502:
+      description: Legacy size could not be coerced.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/APIError'
+    IngestionError400:
+      description: Invalid request.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IngestionError'
+    IngestionError401:
+      description: Authentication failed or is required.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IngestionError'
+    IngestionError403:
+      description: Permission, organization status or CSRF rejection.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IngestionError'
+    IngestionError413:
+      description: Request body exceeds the configured limit.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IngestionError'
+    IngestionError429:
+      description: Rate limit or queue capacity exceeded.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IngestionError'
+      headers:
+        Retry-After:
+          description: Seconds to wait when rate limited.
+          schema:
+            type: integer
+            minimum: 0
+    IngestionError500:
+      description: Internal error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IngestionError'
+    IngestionError503:
+      description: Required service or data store unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IngestionError'
